@@ -1,0 +1,28 @@
+server:
+  port: 8080
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/usercenter}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:lcq}
+    druid:
+      initial-size: 5
+      max-active: 20
+      min-idle: 5
+      max-wait: 60000
+      # 启用 Filter
+      filter:
+        stat:
+          enabled: true
+          log-slow-sql: true
+          slow-sql-millis: 2000
+        wall:
+          enabled: true
+
+  application:
+    name: usercenter-backend
