@@ -17,7 +17,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -55,16 +54,27 @@ public class UserSearchServiceTest {
     }
 
     @Test
-    public void searchShouldAllowMissingOptionalFilters() {
-        UserSearchRequestDTO request = new UserSearchRequestDTO();
-
-        PageResult<PublicUserVO> result = userAccountService.searchUsers(request);
+    public void searchShouldReturnEmptyResultWhenNoFilterProvided() {
+        // 完全空请求：未提供任何过滤条件 → 直接返回空结果，不执行全表查询
+        PageResult<PublicUserVO> emptyRequest =
+                userAccountService.searchUsers(new UserSearchRequestDTO());
 
         assertAll(
-                () -> assertNotNull(result.getList()),
-                () -> assertEquals(Math.min(result.getTotal(), 10L), (long) result.getList().size(),
-                        "默认每页应返回最多 10 条"),
-                () -> assertTrue(result.getTotal() >= result.getList().size())
+                () -> assertNotNull(emptyRequest.getList()),
+                () -> assertTrue(emptyRequest.getList().isEmpty()),
+                () -> assertEquals(0L, emptyRequest.getTotal())
+        );
+
+        // 只有空白昵称：hasText 为 false，同样视为无条件
+        UserSearchRequestDTO blankNicknameRequest = new UserSearchRequestDTO();
+        blankNicknameRequest.setNickname("   ");
+        PageResult<PublicUserVO> blankNickname =
+                userAccountService.searchUsers(blankNicknameRequest);
+
+        assertAll(
+                () -> assertNotNull(blankNickname.getList()),
+                () -> assertTrue(blankNickname.getList().isEmpty()),
+                () -> assertEquals(0L, blankNickname.getTotal())
         );
     }
 
@@ -138,22 +148,19 @@ public class UserSearchServiceTest {
 
     @Test
     public void searchShouldPaginateAndOrderByNewestUserFirst() {
-        UserSearchRequestDTO baselineRequest = new UserSearchRequestDTO();
-        baselineRequest.setNickname("   ");
-        long baselineTotal = userAccountService.searchUsers(baselineRequest).getTotal();
-
-        UserAccountDO first = registerUserWithNickname("分页-" + randomToken());
-        UserAccountDO second = registerUserWithNickname("分页-" + randomToken());
-        UserAccountDO third = registerUserWithNickname("分页-" + randomToken());
+        String keyword = "分页-" + randomToken();
+        UserAccountDO first = registerUserWithNickname(keyword + "-first");
+        UserAccountDO second = registerUserWithNickname(keyword + "-second");
+        UserAccountDO third = registerUserWithNickname(keyword + "-third");
 
         UserSearchRequestDTO firstPageRequest = new UserSearchRequestDTO();
-        firstPageRequest.setNickname("   ");
+        firstPageRequest.setNickname(keyword);
         firstPageRequest.setCurrent(1L);
         firstPageRequest.setPageSize(2L);
         PageResult<PublicUserVO> firstPage = userAccountService.searchUsers(firstPageRequest);
 
         UserSearchRequestDTO secondPageRequest = new UserSearchRequestDTO();
-        secondPageRequest.setNickname("   ");
+        secondPageRequest.setNickname(keyword);
         secondPageRequest.setCurrent(2L);
         secondPageRequest.setPageSize(2L);
         PageResult<PublicUserVO> secondPage = userAccountService.searchUsers(secondPageRequest);
@@ -166,11 +173,16 @@ public class UserSearchServiceTest {
                 .toList();
 
         assertAll(
-                () -> assertEquals(baselineTotal + 3, firstPage.getTotal()),
-                () -> assertEquals(List.of(third.getUserAccount(), second.getUserAccount()), firstPageAccounts),
-                () -> assertEquals(baselineTotal + 3, secondPage.getTotal()),
-                () -> assertFalse(secondPageAccounts.isEmpty()),
-                () -> assertEquals(first.getUserAccount(), secondPageAccounts.get(0))
+                () -> assertEquals(3L, firstPage.getTotal(), "共享关键字应恰好命中 3 条"),
+                () -> assertEquals(
+                        List.of(third.getUserAccount(), second.getUserAccount()),
+                        firstPageAccounts,
+                        "第 1 页应按 id 倒序返回最新两条"),
+                () -> assertEquals(3L, secondPage.getTotal()),
+                () -> assertEquals(
+                        List.of(first.getUserAccount()),
+                        secondPageAccounts,
+                        "第 2 页应返回最早的一条")
         );
     }
 

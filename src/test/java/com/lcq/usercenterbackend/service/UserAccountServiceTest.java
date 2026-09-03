@@ -189,6 +189,78 @@ public class UserAccountServiceTest {
         );
     }
 
+    @Test
+    public void deleteUserShouldRequirePasswordAndConfirmationWord() {
+        String account = newTestAccount();
+        String password = "Passw0rd!";
+        long userId = userAccountService.register(account, password, password).getUserId();
+
+        // 确认词必须精确等于 DELETE
+        BusinessException badConfirmation = assertThrows(
+                BusinessException.class,
+                () -> userAccountService.deleteUser(userId, password, "delete")
+        );
+        assertSame(
+                UserErrorCodeEnum.DELETE_CONFIRMATION_INVALID,
+                badConfirmation.getErrorCode()
+        );
+
+        // 当前密码不能为空
+        BusinessException blankPassword = assertThrows(
+                BusinessException.class,
+                () -> userAccountService.deleteUser(userId, "", "DELETE")
+        );
+        assertSame(
+                UserErrorCodeEnum.DELETE_CONFIRMATION_INVALID,
+                blankPassword.getErrorCode()
+        );
+
+        // 当前密码不匹配
+        BusinessException wrongPassword = assertThrows(
+                BusinessException.class,
+                () -> userAccountService.deleteUser(userId, "WrongPass1!", "DELETE")
+        );
+        assertSame(
+                UserErrorCodeEnum.DELETE_PASSWORD_INVALID,
+                wrongPassword.getErrorCode()
+        );
+
+        // 以上校验失败都不应删除账号
+        assertEquals(
+                1L,
+                userAccountService.lambdaQuery()
+                        .eq(UserAccountDO::getUserAccount, account)
+                        .count(),
+                "双重确认失败不应删除账号"
+        );
+    }
+
+    @Test
+    public void deleteUserShouldSoftDeleteAfterDoubleConfirmationPasses() {
+        String account = newTestAccount();
+        String password = "Passw0rd!";
+        long userId = userAccountService.register(account, password, password).getUserId();
+
+        assertTrue(userAccountService.deleteUser(userId, password, "DELETE"));
+
+        // 逻辑删除生效：按账号查询与登录都找不到该用户
+        assertEquals(
+                0L,
+                userAccountService.lambdaQuery()
+                        .eq(UserAccountDO::getUserAccount, account)
+                        .count(),
+                "注销后账号应被逻辑删除"
+        );
+        BusinessException loginAfterDelete = assertThrows(
+                BusinessException.class,
+                () -> userAccountService.login(account, password)
+        );
+        assertSame(
+                UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID,
+                loginAfterDelete.getErrorCode()
+        );
+    }
+
     private void assertBusinessException(ErrorCode expectedErrorCode, Executable executable) {
         BusinessException exception = assertThrows(BusinessException.class, executable);
         assertSame(expectedErrorCode, exception.getErrorCode());

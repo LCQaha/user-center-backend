@@ -26,6 +26,7 @@ import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -55,6 +56,8 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private static final int NORMAL_STATUS = 0;
     private static final int DISABLED_STATUS = 1;
     private static final int CANCELLED_STATUS = 2;
+    /** 永久注销确认词，前端表单要求输入该固定值。 */
+    private static final String DELETE_CONFIRMATION_WORD = "DELETE";
 
     private final PasswordEncoder passwordEncoder;
 
@@ -231,14 +234,34 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 
     @Transactional(rollbackFor = Exception.class)
     @Override
-    public boolean deleteUser(long userId) {
-        // 存在性校验：getById 会自动带 @TableLogic 的 deleted_at IS NULL 过滤
+    public boolean deleteUser(long userId, String rawPassword, String confirmation) {
+        // 1. 固定确认词校验：前端要求输入 DELETE，防止误触或脚本直接调用。
+        if (!DELETE_CONFIRMATION_WORD.equals(confirmation)) {
+            throw new BusinessException(UserErrorCodeEnum.DELETE_CONFIRMATION_INVALID);
+        }
+
+        // 2. 当前密码必填，缺省按确认信息不完整处理。
+        if (!StringUtils.hasText(rawPassword)) {
+            throw new BusinessException(
+                    UserErrorCodeEnum.DELETE_CONFIRMATION_INVALID,
+                    "当前密码不能为空"
+            );
+        }
+
+        // 3. 存在性校验：getById 会自动带 @TableLogic 的 deleted_at IS NULL 过滤
         UserAccountDO user = getById(userId);
         if (user == null) {
             throw new BusinessException(UserErrorCodeEnum.NOT_LOGGED_IN);
         }
 
-        // @TableLogic 生效，实际执行：
+        // 4. 当前密码确权：与登录使用同一把 BCrypt 校验，不匹配即拒绝注销。
+        if (!StringUtils.hasText(user.getPasswordHash())
+                || !passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
+            log.warn("注销失败：当前密码不匹配，用户 ID：{}", userId);
+            throw new BusinessException(UserErrorCodeEnum.DELETE_PASSWORD_INVALID);
+        }
+
+        // 5. @TableLogic 生效，实际执行：
         // UPDATE user_account SET deleted_at = now() WHERE id = ? AND deleted_at IS NULL
         if (!removeById(userId)) {
             log.error("注销失败：用户 ID：{}", userId);
@@ -267,10 +290,14 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         String account = StringUtils.hasText(request.getUserid())
                 ? request.getUserid().trim() : null;
 
-        String nickName = StringUtils.hasText(request.getNickname())
+        String nickname = StringUtils.hasText(request.getNickname())
                 ? request.getNickname().trim() : null;
 
-
+        // 空条件不查询：至少提供一个过滤条件才执行搜索。既避免空查询返回全量用户
+        // （防止登录用户枚举全库账号），也避免每次空翻页都触发一次全表 COUNT。
+        if (account == null && nickname == null) {
+            return new PageResult<>(Collections.emptyList(), 0L);
+        }
 
         Page<UserAccountDO> page = new Page<>(current, pageSize);
         LambdaQueryWrapper<UserAccountDO> queryWrapper = new LambdaQueryWrapper<>();
@@ -280,8 +307,8 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
                         UserAccountDO::getNickname,
                         UserAccountDO::getAvatarUrl)
                 .eq(account != null, UserAccountDO::getUserAccount, account)
-                .like(nickName != null,
-                        UserAccountDO::getNickname, nickName)
+                .like(nickname != null,
+                        UserAccountDO::getNickname, nickname)
                 .orderByDesc(UserAccountDO::getId);
 
         // @TableLogic 的 deleted_at IS NULL 会自动带上，已注销用户不会出现。

@@ -6,6 +6,7 @@ import com.lcq.usercenterbackend.security.LoginUserPrincipal;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
 import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
+import com.lcq.usercenterbackend.user.dto.UserDeleteRequestDTO;
 import com.lcq.usercenterbackend.user.dto.UserLoginRequestDTO;
 import com.lcq.usercenterbackend.user.dto.UserRegisterRequestDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
@@ -25,6 +26,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -141,5 +143,67 @@ class UserAccountControllerTest {
         assertEquals("guest", response.getData().getCurrentAuthority());
         assertEquals("testUser", response.getData().getUsername());
         verify(userAccountService).register("testUser", "Passw0rd!", "Passw0rd!");
+    }
+
+    @Test
+    void deleteUserShouldForwardConfirmationToServiceAndInvalidateSession() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpSession session = (MockHttpSession) request.getSession(true);
+        MockHttpServletResponse servletResponse = new MockHttpServletResponse();
+        LoginUserPrincipal principal = new LoginUserPrincipal(42L, UserRoleEnum.USER);
+        when(userAccountService.deleteUser(42L, "Passw0rd!", "DELETE")).thenReturn(true);
+
+        UserDeleteRequestDTO deleteRequest = new UserDeleteRequestDTO();
+        deleteRequest.setPassword("Passw0rd!");
+        deleteRequest.setConfirmation("DELETE");
+
+        BaseResponse<Void> response =
+                controller.deleteUser(principal, deleteRequest, request, servletResponse);
+
+        assertNull(response.getData());
+        verify(userAccountService).deleteUser(42L, "Passw0rd!", "DELETE");
+        verify(csrfTokenRepository).saveToken(null, request, servletResponse);
+        assertTrue(session.isInvalid(), "注销成功后会话应立即失效");
+    }
+
+    @Test
+    void deleteUserShouldRejectWhenNoLoginSession() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse servletResponse = new MockHttpServletResponse();
+        UserDeleteRequestDTO deleteRequest = new UserDeleteRequestDTO();
+        deleteRequest.setPassword("Passw0rd!");
+        deleteRequest.setConfirmation("DELETE");
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> controller.deleteUser(null, deleteRequest, request, servletResponse)
+        );
+
+        assertSame(UserErrorCodeEnum.NOT_LOGGED_IN, exception.getErrorCode());
+        verify(userAccountService, never()).deleteUser(42L, "Passw0rd!", "DELETE");
+        verify(csrfTokenRepository, never()).saveToken(null, request, servletResponse);
+    }
+
+    @Test
+    void deleteUserShouldKeepSessionValidWhenConfirmationFails() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpSession session = (MockHttpSession) request.getSession(true);
+        MockHttpServletResponse servletResponse = new MockHttpServletResponse();
+        LoginUserPrincipal principal = new LoginUserPrincipal(42L, UserRoleEnum.USER);
+        when(userAccountService.deleteUser(42L, "WrongPass1!", "DELETE"))
+                .thenThrow(new BusinessException(UserErrorCodeEnum.DELETE_PASSWORD_INVALID));
+
+        UserDeleteRequestDTO deleteRequest = new UserDeleteRequestDTO();
+        deleteRequest.setPassword("WrongPass1!");
+        deleteRequest.setConfirmation("DELETE");
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> controller.deleteUser(principal, deleteRequest, request, servletResponse)
+        );
+
+        assertSame(UserErrorCodeEnum.DELETE_PASSWORD_INVALID, exception.getErrorCode());
+        assertFalse(session.isInvalid(), "确认失败应保留会话以便用户重试");
+        verify(csrfTokenRepository, never()).saveToken(null, request, servletResponse);
     }
 }

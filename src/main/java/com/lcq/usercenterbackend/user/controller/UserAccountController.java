@@ -143,15 +143,19 @@ public class UserAccountController {
     @DeleteMapping("/account")
     public BaseResponse<Void> deleteUser(
             @AuthenticationPrincipal LoginUserPrincipal loginUser,
+            @RequestBody UserDeleteRequestDTO deleteRequest,
             HttpServletRequest request,
             HttpServletResponse response) {
         // 1. 只信任由 Session 恢复出的当前身份，绝不从请求参数里拿要删的目标
         Long userId = requireLoginUser(loginUser).getUserId();
 
-        // 2. 按 ID 逻辑删除
-        userAccountService.deleteUser(userId);
+        // 2. 注销是不可逆操作，Service 会双重确认：当前密码 + 固定确认词 DELETE
+        userAccountService.deleteUser(
+                userId,
+                deleteRequest.getPassword(),
+                deleteRequest.getConfirmation());
 
-        // 3. 删除成功后立刻让会话失效（复用 logout 第 92～96 行的写法）
+        // 3. 删除成功后立刻让会话失效（复用 logout 的写法）
         HttpSession session = request.getSession(false);
         csrfTokenRepository.saveToken(null, request, response);
         if (session != null) {

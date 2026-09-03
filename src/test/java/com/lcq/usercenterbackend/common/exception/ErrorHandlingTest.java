@@ -60,6 +60,32 @@ class ErrorHandlingTest {
     }
 
     @Test
+    void deleteConfirmationErrorsShouldUseHttpOkWithBusinessCode() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        // 注销确认失败属于业务校验错误：HTTP 200 + 业务码，前端按 body code 提示。
+        assertEquals(
+                HttpStatus.OK,
+                handler.handleBusinessException(
+                        new BusinessException(UserErrorCodeEnum.DELETE_CONFIRMATION_INVALID))
+                        .getStatusCode()
+        );
+        assertEquals(
+                HttpStatus.OK,
+                handler.handleBusinessException(
+                        new BusinessException(UserErrorCodeEnum.DELETE_PASSWORD_INVALID))
+                        .getStatusCode()
+        );
+        assertEquals(
+                UserErrorCodeEnum.DELETE_PASSWORD_INVALID.getCode(),
+                handler.handleBusinessException(
+                        new BusinessException(UserErrorCodeEnum.DELETE_PASSWORD_INVALID))
+                        .getBody()
+                        .getCode()
+        );
+    }
+
+    @Test
     void requestErrorsShouldUseDedicatedCommonCodes() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
 

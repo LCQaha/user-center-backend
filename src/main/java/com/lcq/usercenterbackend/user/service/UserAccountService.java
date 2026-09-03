@@ -74,14 +74,33 @@ public interface UserAccountService extends IService<UserAccountDO> {
      */
     boolean updateLastLoginTime(long userId);
 
-    boolean deleteUser(long userId);
+    /**
+     * 永久注销当前账号。
+     *
+     * <p>注销是不可逆操作，必须通过双重确认：{@code confirmation} 必须等于固定确认词
+     * {@code DELETE}，且 {@code rawPassword} 必须与数据库中当前密码哈希匹配。
+     * 任一确认不通过都会抛出业务异常且不删除账号；全部通过后执行逻辑删除。</p>
+     *
+     * @param userId       当前登录用户 ID（必须来自 Session，不能来自请求参数）
+     * @param rawPassword  当前账号的原始密码，用于确认账号所有权
+     * @param confirmation 永久注销确认词，必须等于 DELETE
+     * @return 注销是否成功
+     * @throws com.lcq.usercenterbackend.common.exception.BusinessException
+     *         确认词错误或密码为空时错误码为 {@link UserErrorCodeEnum#DELETE_CONFIRMATION_INVALID}，
+     *         当前密码不匹配时为 {@link UserErrorCodeEnum#DELETE_PASSWORD_INVALID}，
+     *         用户不存在时为 {@link UserErrorCodeEnum#NOT_LOGGED_IN}，
+     *         删除执行失败时为 {@link UserErrorCodeEnum#USER_DELETE_FAILED}
+     */
+    boolean deleteUser(long userId, String rawPassword, String confirmation);
 
     /**
      * 分页搜索其他用户，只返回公开信息（登录账号、昵称、头像）。
      *
      * <p>userid（登录账号，对应 user_account 表的 user_account 字段）为空表示
-     * 不按账号过滤，nickname 为空白表示不按昵称过滤；分页参数缺省为第 1 页、
-     * 每页 10 条，pageSize 上限 20。已注销用户由逻辑删除自动过滤。</p>
+     * 不按账号过滤，nickname 为空白表示不按昵称过滤；当两者均为空（未提供任何
+     * 过滤条件）时直接返回空结果、不执行查询，避免空搜索返回全量用户。
+     * 分页参数缺省为第 1 页、每页 10 条，pageSize 上限 20。已注销用户由逻辑删除
+     * 自动过滤。</p>
      *
      * @param request 查询条件与分页参数，不能为 {@code null}
      * @return 公开用户信息分页结果

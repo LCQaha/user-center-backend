@@ -30,6 +30,7 @@ import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -185,24 +186,40 @@ class SecurityAuthorizationTest {
 
     @Test
     void authenticatedWriteShouldRequireCsrfToken() throws Exception {
-        mockMvc.perform(delete("/api/account").with(loginAs(1L, "user")))
+        mockMvc.perform(delete("/api/account")
+                        .with(loginAs(1L, "user"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"Passw0rd!\",\"confirmation\":\"DELETE\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("A0206"));
 
-        verify(userAccountService, never()).deleteUser(1L);
+        verify(userAccountService, never()).deleteUser(anyLong(), any(), any());
     }
 
     @Test
     void authenticatedWriteShouldPassWithCsrfToken() throws Exception {
-        when(userAccountService.deleteUser(1L)).thenReturn(true);
+        when(userAccountService.deleteUser(1L, "Passw0rd!", "DELETE")).thenReturn(true);
 
+        mockMvc.perform(delete("/api/account")
+                        .with(loginAs(1L, "user"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"Passw0rd!\",\"confirmation\":\"DELETE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"));
+
+        verify(userAccountService).deleteUser(1L, "Passw0rd!", "DELETE");
+    }
+
+    @Test
+    void deleteAccountShouldRejectWhenRequestBodyIsMissing() throws Exception {
         mockMvc.perform(delete("/api/account")
                         .with(loginAs(1L, "user"))
                         .with(csrf()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value("00000"));
+                .andExpect(jsonPath("$.code").value("A0003"));
 
-        verify(userAccountService).deleteUser(1L);
+        verify(userAccountService, never()).deleteUser(anyLong(), any(), any());
     }
 
     private RequestPostProcessor loginAs(long userId, String access) {

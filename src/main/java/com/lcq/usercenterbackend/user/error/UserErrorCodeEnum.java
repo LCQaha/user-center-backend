@@ -5,8 +5,8 @@ import com.lcq.usercenterbackend.common.error.ErrorCode;
 /**
  * 用户域错误码。
  *
- * <p>A01xx 用于注册，A02xx 用于登录和认证；B01xx/B02xx
- * 分别表示注册、登录过程中的系统执行错误。</p>
+ * <p>A01xx 用于注册，A02xx 用于登录和认证，A03xx 用于账号注销确认；
+ * B01xx/B02xx 分别表示注册、登录过程中的系统执行错误，B03xx 用于注销执行错误。</p>
  */
 public enum UserErrorCodeEnum implements ErrorCode {
 
@@ -23,6 +23,9 @@ public enum UserErrorCodeEnum implements ErrorCode {
     ACCOUNT_UNAVAILABLE("A0204", "账号状态异常"),
     ACCESS_DENIED("A0205", "当前账号无权访问该资源"),
     CSRF_VALIDATION_FAILED("A0206", "请求安全校验失败，请重新获取安全令牌"),
+
+    DELETE_CONFIRMATION_INVALID("A0301", "注销确认信息错误"),
+    DELETE_PASSWORD_INVALID("A0310", "当前密码错误"),
 
     USER_SAVE_FAILED("B0101", "用户保存失败"),
     LOGIN_TIME_UPDATE_FAILED("B0201", "登录信息更新失败"),
