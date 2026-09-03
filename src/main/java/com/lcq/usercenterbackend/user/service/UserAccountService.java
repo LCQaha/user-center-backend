@@ -4,6 +4,7 @@ import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
+import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.dto.UserSearchRequestDTO;
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.baomidou.mybatisplus.spring.service.IService;
@@ -18,23 +19,24 @@ import com.lcq.usercenterbackend.user.vo.PublicUserVO;
 public interface UserAccountService extends IService<UserAccountDO> {
 
     /**
-     * 使用账号和密码注册新用户。
+     * 使用密码注册新用户，并可指定自定义账号。
      *
-     * <p>账号会去除首尾空白，且必须以字母开头，只包含字母、数字或下划线，
-     * 长度为 4～20 个字符。密码不会去除空白，长度不得少于 8 个字符，
-     * 且其 UTF-8 编码不得超过 72 字节；确认密码必须与密码完全一致。</p>
+     * <p>自定义账号会去除首尾空白，且必须以字母开头，只包含字母、数字或下划线，
+     * 长度为 4～20 个字符；账号为空时使用“用户 ID + 100000”作为默认账号。
+     * 密码不会去除空白，长度不得少于 8 个字符，且其 UTF-8 编码不得超过
+     * 72 字节；确认密码必须与密码完全一致。</p>
      *
      * <p>注册成功后创建一个状态正常的用户，并以不可逆哈希保存密码。
      * 参数不合法、账号重复或保存失败时不创建用户。</p>
      *
-     * @param userAccount 待注册的登录账号，不能为 {@code null}、空字符串或纯空白字符串
+     * @param userAccount 可选的自定义登录账号，为空时自动生成默认账号
      * @param password 原始登录密码，不能为 {@code null}、空字符串或纯空白字符串
      * @param confirmPassword 确认密码，不能为 {@code null}、空字符串或纯空白字符串
-     * @return userId 注册成功后的用户 ID
+     * @return 注册成功后的用户 ID 与最终登录账号
      * @throws com.lcq.usercenterbackend.common.exception.BusinessException
      *         参数不合法、账号重复或保存失败时抛出，错误码见 {@link UserErrorCodeEnum}
      */
-    long register(String userAccount, String password, String confirmPassword);
+    RegisterResultDTO register(String userAccount, String password, String confirmPassword);
 
     /**
      * 使用账号和原始密码验证用户身份。

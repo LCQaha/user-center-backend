@@ -3,7 +3,6 @@ package com.lcq.usercenterbackend.user.dto;
 import lombok.Data;
 
 import javax.validation.constraints.NotBlank;
-import javax.validation.constraints.Pattern;
 import java.io.Serializable;
 
 @Data
@@ -11,11 +10,9 @@ public class UserRegisterRequestDTO implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
-    @NotBlank(message = "账号不能为空")
-    @Pattern(
-            regexp = "^[a-zA-Z][a-zA-Z0-9_]{3,19}$",
-            message = "账号格式不正确"
-    )
+    /**
+     * 可选的自定义账号；为空时由系统根据用户 ID 生成。
+     */
     private String username;
 
     @NotBlank(message = "密码不能为空")

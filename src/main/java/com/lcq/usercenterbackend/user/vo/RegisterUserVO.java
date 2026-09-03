@@ -30,4 +30,9 @@ public class RegisterUserVO implements Serializable {
      * 当前权限：admin、user 或 guest。
      */
     private String currentAuthority;
+
+    /**
+     * 最终登录账号；未指定自定义账号时为用户 ID + 100000。
+     */
+    private String username;
 }

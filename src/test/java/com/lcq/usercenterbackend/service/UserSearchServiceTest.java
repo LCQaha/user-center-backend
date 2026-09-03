@@ -259,7 +259,8 @@ public class UserSearchServiceTest {
 
     private UserAccountDO registerUserWithNickname(String nickname) {
         String account = "u" + randomToken();
-        long userId = userAccountService.register(account, "Passw0rd!", "Passw0rd!");
+        long userId = userAccountService.register(account, "Passw0rd!", "Passw0rd!")
+                .getUserId();
 
         UserAccountDO update = new UserAccountDO();
         update.setId(userId);
