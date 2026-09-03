@@ -3,6 +3,8 @@ package com.lcq.usercenterbackend.service;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.common.error.ErrorCode;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
+import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
+import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.lcq.usercenterbackend.user.service.UserAccountService;
@@ -52,6 +54,7 @@ public class UserAccountServiceTest {
         userAccountDO.setPhone("1" + String.valueOf(timestamp).substring(3));
         userAccountDO.setEmail("aha" + timestamp + "@163.com");
         userAccountDO.setStatus(0);
+        userAccountDO.setRole(0);
 
         boolean save = userAccountService.save(userAccountDO);
 
@@ -69,6 +72,7 @@ public class UserAccountServiceTest {
         assertEquals(account, dbUser.getUserAccount());
         assertEquals("lcq", dbUser.getNickname());
         assertEquals(0, dbUser.getStatus());
+        assertEquals(0, dbUser.getRole());
 
         // BCrypt 每次生成的密文可能不同，不能直接比较字符串
         assertTrue(
@@ -83,9 +87,12 @@ public class UserAccountServiceTest {
         String password = "Passw0rd!";
 
         // 账号首尾的空格应该在注册时被去掉。
-        long userId = userAccountService.register("  " + account + "  ", password, password);
+        RegisterResultDTO registerResult = userAccountService.register(
+                "  " + account + "  ", password, password);
+        long userId = registerResult.getUserId();
 
         assertTrue(userId > 0, "注册成功后应该返回用户 ID");
+        assertEquals(account, registerResult.getUserAccount(), "应该返回最终自定义账号");
 
         UserAccountDO dbUser = userAccountService.getById(userId);
         assertAll(
@@ -94,6 +101,7 @@ public class UserAccountServiceTest {
                 () -> assertEquals(account, dbUser.getNickname(), "新用户默认使用账号作为昵称"),
                 () -> assertEquals(0, dbUser.getGender(), "新用户性别默认为未知"),
                 () -> assertEquals(0, dbUser.getStatus(), "新用户状态默认为正常"),
+                () -> assertEquals(0, dbUser.getRole(), "新用户角色编码默认为 0"),
                 () -> assertNotNull(dbUser.getCreatedAt(), "数据库应该自动填写创建时间"),
                 () -> assertNotNull(dbUser.getUpdatedAt(), "数据库应该自动填写更新时间"),
                 () -> assertNotEquals(password, dbUser.getPasswordHash(), "数据库不能保存明文密码")
@@ -106,17 +114,39 @@ public class UserAccountServiceTest {
     }
 
     @Test
+    public void registerShouldGenerateDefaultAccountWhenAccountIsMissing() {
+        String password = "Passw0rd!";
+
+        RegisterResultDTO registerResult =
+                userAccountService.register("   ", password, password);
+        long userId = registerResult.getUserId();
+        String expectedAccount = String.valueOf(Math.addExact(userId, 100_000L));
+
+        UserAccountDO dbUser = userAccountService.getById(userId);
+        assertAll(
+                () -> assertEquals(expectedAccount, registerResult.getUserAccount()),
+                () -> assertNotNull(dbUser),
+                () -> assertEquals(expectedAccount, dbUser.getUserAccount()),
+                () -> assertEquals(expectedAccount, dbUser.getNickname())
+        );
+
+        LoginResultDTO loginResult = userAccountService.login(expectedAccount, password);
+        assertEquals(userId, loginResult.getUserId(), "默认数字账号应该可以正常登录");
+    }
+
+    @Test
     public void registerShouldRejectDuplicateAccount() {
         String account = newTestAccount();
         String password = "Passw0rd!";
 
-        long firstUserId = userAccountService.register(account, password, password);
+        RegisterResultDTO firstRegistration =
+                userAccountService.register(account, password, password);
         BusinessException duplicateException = assertThrows(
                 BusinessException.class,
                 () -> userAccountService.register(account, password, password)
         );
 
-        assertTrue(firstUserId > 0, "第一次注册应该成功");
+        assertTrue(firstRegistration.getUserId() > 0, "第一次注册应该成功");
         assertSame(
                 UserErrorCodeEnum.ACCOUNT_ALREADY_EXISTS,
                 duplicateException.getErrorCode(),
@@ -138,7 +168,7 @@ public class UserAccountServiceTest {
         assertAll(
                 () -> assertBusinessException(
                         CommonErrorCodeEnum.PARAM_ERROR,
-                        () -> userAccountService.register(null, "Passw0rd!", "Passw0rd!")
+                        () -> userAccountService.register(null, null, "Passw0rd!")
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.ACCOUNT_FORMAT_INVALID,

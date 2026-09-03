@@ -14,6 +14,7 @@
             <result property="phone" column="phone" jdbcType="VARCHAR"/>
             <result property="email" column="email" jdbcType="VARCHAR"/>
             <result property="status" column="status" jdbcType="TINYINT"/>
+            <result property="role" column="user_role" jdbcType="TINYINT"/>
             <result property="lastLoginAt" column="last_login_at" jdbcType="TIMESTAMP"/>
             <result property="createdAt" column="created_at" jdbcType="TIMESTAMP"/>
             <result property="updatedAt" column="updated_at" jdbcType="TIMESTAMP"/>
@@ -22,7 +23,7 @@
 
     <sql id="Base_Column_List">
         id,user_account,password_hash,nickname,avatar_url,gender,
-        phone,email,status,last_login_at,created_at,
+        phone,email,status,user_role,last_login_at,created_at,
         updated_at,deleted_at
     </sql>
 </mapper>

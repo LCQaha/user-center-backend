@@ -8,8 +8,10 @@ import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
+import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.dto.UserSearchRequestDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
+import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.lcq.usercenterbackend.user.mapper.UserAccountMapper;
 import com.lcq.usercenterbackend.user.service.UserAccountService;
@@ -25,6 +27,7 @@ import org.springframework.util.StringUtils;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -36,10 +39,15 @@ import java.util.stream.Collectors;
 public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserAccountDO>
         implements UserAccountService {
 
-    /** 账号以字母开头，只允许字母、数字、下划线，长度为 4～20。 */
-    private static final Pattern ACCOUNT_PATTERN =
+    /** 自定义账号以字母开头，只允许字母、数字、下划线，长度为 4～20。 */
+    private static final Pattern CUSTOM_ACCOUNT_PATTERN =
             Pattern.compile("^[a-zA-Z][a-zA-Z0-9_]{3,19}$");
+    /** 默认账号为数字形式，最短为 100001。 */
+    private static final Pattern DEFAULT_ACCOUNT_PATTERN =
+            Pattern.compile("^[0-9]{6,19}$");
 
+    private static final long DEFAULT_ACCOUNT_OFFSET = 100_000L;
+    private static final String TEMPORARY_ACCOUNT_PREFIX = "tmp_";
     private static final int MIN_PASSWORD_LENGTH = 8;
     // BCrypt只能处理前72字节
     private static final int MAX_BCRYPT_PASSWORD_BYTES = 72;
@@ -47,7 +55,6 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private static final int NORMAL_STATUS = 0;
     private static final int DISABLED_STATUS = 1;
     private static final int CANCELLED_STATUS = 2;
-    private static final String DEFAULT_ACCESS = "user";
 
     private final PasswordEncoder passwordEncoder;
 
@@ -61,20 +68,21 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 
     @Transactional(rollbackFor = Exception.class)
     @Override
-    public long register(String userAccount, String password, String confirmPassword) {
-        // 基础参数校验：避免后续账号处理和密码编码出现无意义操作。
-        if (!StringUtils.hasText(userAccount)
-                || !StringUtils.hasText(password)
+    public RegisterResultDTO register(
+            String userAccount, String password, String confirmPassword) {
+        // 账号允许为空；密码与确认密码仍然必须提供。
+        if (!StringUtils.hasText(password)
                 || !StringUtils.hasText(confirmPassword)) {
             throw new BusinessException(
                     CommonErrorCodeEnum.PARAM_ERROR,
-                    "注册参数不能为空"
+                    "密码和确认密码不能为空"
             );
         }
 
-        // 账号规范化与格式校验：只去除账号首尾空白，密码保持用户原始输入。
-        String account = userAccount.trim();
-        if (!ACCOUNT_PATTERN.matcher(account).matches()) {
+        // 有输入时使用自定义账号；null、空字符串和纯空白均表示使用默认账号。
+        boolean customAccount = StringUtils.hasText(userAccount);
+        String account = customAccount ? userAccount.trim() : null;
+        if (customAccount && !CUSTOM_ACCOUNT_PATTERN.matcher(account).matches()) {
             throw new BusinessException(UserErrorCodeEnum.ACCOUNT_FORMAT_INVALID);
         }
 
@@ -91,19 +99,26 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         }
 
         // 重复账号预检查可以减少无效插入；并发注册仍由数据库唯一索引最终兜底。
-        LambdaQueryWrapper<UserAccountDO> queryWrapper = new LambdaQueryWrapper<>();
-        queryWrapper.eq(UserAccountDO::getUserAccount, account);
-        if (count(queryWrapper) > 0) {
-            throw new BusinessException(UserErrorCodeEnum.ACCOUNT_ALREADY_EXISTS);
+        if (customAccount) {
+            LambdaQueryWrapper<UserAccountDO> queryWrapper = new LambdaQueryWrapper<>();
+            queryWrapper.eq(UserAccountDO::getUserAccount, account);
+            if (count(queryWrapper) > 0) {
+                throw new BusinessException(UserErrorCodeEnum.ACCOUNT_ALREADY_EXISTS);
+            }
         }
 
-        // 初始化新用户的默认资料，密码只保存编码后的哈希值。
+        // 默认账号依赖自增 ID。首次插入使用事务内不可见的随机临时账号，
+        // 拿到 ID 后立即更新为最终账号；任一步失败都会回滚。
+        if (!customAccount) {
+            account = createTemporaryAccount();
+        }
         UserAccountDO user = new UserAccountDO();
         user.setUserAccount(account);
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setNickname(account);
         user.setGender(DEFAULT_GENDER);
         user.setStatus(NORMAL_STATUS);
+        user.setRole(UserRoleEnum.USER.getCode());
         user.setAvatarUrl("https://api.dicebear.com/9.x/notionists/svg?seed=" + user.getNickname());
 
         try {
@@ -112,6 +127,20 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
                 log.error("注册失败：用户保存失败，账号：{}", account);
                 throw new BusinessException(UserErrorCodeEnum.USER_SAVE_FAILED);
             }
+
+            if (!customAccount) {
+                account = String.valueOf(Math.addExact(user.getId(), DEFAULT_ACCOUNT_OFFSET));
+                UserAccountDO accountUpdate = new UserAccountDO();
+                accountUpdate.setId(user.getId());
+                accountUpdate.setUserAccount(account);
+                accountUpdate.setNickname(account);
+                accountUpdate.setAvatarUrl(
+                        "https://api.dicebear.com/9.x/notionists/svg?seed=" + account);
+                if (!updateById(accountUpdate)) {
+                    log.error("注册失败：默认账号更新失败，用户 ID：{}", user.getId());
+                    throw new BusinessException(UserErrorCodeEnum.USER_SAVE_FAILED);
+                }
+            }
         } catch (DuplicateKeyException exception) {
             // count 后仍可能发生并发注册，数据库唯一索引是最终防线。
             log.warn("注册失败：账号已存在，账号：{}", account);
@@ -119,7 +148,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         }
 
         log.info("注册成功，用户 ID：{}，账号：{}", user.getId(), account);
-        return user.getId();
+        return new RegisterResultDTO(user.getId(), account);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -136,7 +165,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         // 非法账号格式和超长密码统一按凭证错误处理，避免泄露额外校验信息。
         String account = userAccount.trim();
         int passwordBytes = password.getBytes(StandardCharsets.UTF_8).length;
-        if (!ACCOUNT_PATTERN.matcher(account).matches()
+        if (!isLoginAccountFormatValid(account)
                 || passwordBytes > MAX_BCRYPT_PASSWORD_BYTES) {
             throw new BusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID);
         }
@@ -161,6 +190,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 
         // 凭证通过后再判断账号是否具备登录资格。
         validateAccountStatus(user);
+        String access = validateAndGetAccess(user);
 
         // 最后登录时间写入成功后，才认为本次登录完整成功。
         if (!updateLastLoginTime(user.getId())) {
@@ -169,7 +199,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         }
 
         log.info("登录成功，用户 ID：{}，账号：{}", user.getId(), account);
-        return new LoginResultDTO(user.getId(), DEFAULT_ACCESS);
+        return new LoginResultDTO(user.getId(), access);
     }
 
     @Override
@@ -180,11 +210,12 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         }
 
         validateAccountStatus(user);
+        String access = validateAndGetAccess(user);
         return new CurrentUserDTO(
                 user.getId(),
                 user.getNickname(),
                 user.getAvatarUrl(),
-                DEFAULT_ACCESS
+                access
         );
     }
 
@@ -236,6 +267,11 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         String account = StringUtils.hasText(request.getUserid())
                 ? request.getUserid().trim() : null;
 
+        String nickName = StringUtils.hasText(request.getNickname())
+                ? request.getNickname().trim() : null;
+
+
+
         Page<UserAccountDO> page = new Page<>(current, pageSize);
         LambdaQueryWrapper<UserAccountDO> queryWrapper = new LambdaQueryWrapper<>();
         // 安全红线：只查公开三列，passwordHash/phone/email 永不出库。
@@ -244,8 +280,8 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
                         UserAccountDO::getNickname,
                         UserAccountDO::getAvatarUrl)
                 .eq(account != null, UserAccountDO::getUserAccount, account)
-                .like(account != null,
-                        UserAccountDO::getNickname, request.getNickname().trim())
+                .like(nickName != null,
+                        UserAccountDO::getNickname, nickName)
                 .orderByDesc(UserAccountDO::getId);
 
         // @TableLogic 的 deleted_at IS NULL 会自动带上，已注销用户不会出现。
@@ -269,6 +305,25 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         if (!Integer.valueOf(NORMAL_STATUS).equals(status)) {
             throw new BusinessException(UserErrorCodeEnum.ACCOUNT_UNAVAILABLE);
         }
+    }
+
+    /**
+     * 数据库角色是后端授权依据。空值或未知角色一律拒绝，避免错误数据被降级放行。
+     */
+    private String validateAndGetAccess(UserAccountDO user) {
+        return UserRoleEnum.fromCode(user.getRole())
+                .map(UserRoleEnum::getAccess)
+                .orElseThrow(() -> new BusinessException(UserErrorCodeEnum.ACCOUNT_UNAVAILABLE));
+    }
+
+    private boolean isLoginAccountFormatValid(String account) {
+        return CUSTOM_ACCOUNT_PATTERN.matcher(account).matches()
+                || DEFAULT_ACCOUNT_PATTERN.matcher(account).matches();
+    }
+
+    private String createTemporaryAccount() {
+        return TEMPORARY_ACCOUNT_PREFIX
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     }
 
 }
