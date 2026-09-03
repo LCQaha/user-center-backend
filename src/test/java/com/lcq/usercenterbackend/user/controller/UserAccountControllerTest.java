@@ -1,21 +1,28 @@
 package com.lcq.usercenterbackend.user.controller;
 
 import com.lcq.usercenterbackend.common.BaseResponse;
-import com.lcq.usercenterbackend.common.SessionConstants;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
+import com.lcq.usercenterbackend.security.LoginUserPrincipal;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
+import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.dto.UserLoginRequestDTO;
 import com.lcq.usercenterbackend.user.dto.UserRegisterRequestDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
+import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
 import com.lcq.usercenterbackend.user.service.UserAccountService;
 import com.lcq.usercenterbackend.user.vo.CurrentUserVO;
 import com.lcq.usercenterbackend.user.vo.LoginResultVO;
 import com.lcq.usercenterbackend.user.vo.RegisterUserVO;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -30,30 +37,48 @@ import static org.mockito.Mockito.when;
 class UserAccountControllerTest {
 
     private UserAccountService userAccountService;
+    private CsrfTokenRepository csrfTokenRepository;
     private UserAccountController controller;
 
     @BeforeEach
     void setUp() {
         userAccountService = mock(UserAccountService.class);
-        controller = new UserAccountController(userAccountService);
+        csrfTokenRepository = mock(CsrfTokenRepository.class);
+        controller = new UserAccountController(
+                userAccountService,
+                csrfTokenRepository
+        );
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
-    void loginShouldCreateSessionWithOnlyUserId() {
+    void loginShouldSaveNativeSecurityContext() {
         UserLoginRequestDTO requestDTO = new UserLoginRequestDTO();
         requestDTO.setUsername("testUser");
         requestDTO.setPassword("Passw0rd!");
         when(userAccountService.login("testUser", "Passw0rd!"))
                 .thenReturn(new LoginResultDTO(42L, "user"));
         MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse servletResponse = new MockHttpServletResponse();
 
-        BaseResponse<LoginResultVO> response = controller.login(requestDTO, request);
+        BaseResponse<LoginResultVO> response =
+                controller.login(requestDTO, request, servletResponse);
 
-        assertEquals(42L, request.getSession(false)
-                .getAttribute(SessionConstants.LOGIN_USER_ID));
+        SecurityContext securityContext = SecurityContextHolder.getContext();
+        LoginUserPrincipal principal =
+                (LoginUserPrincipal) securityContext.getAuthentication().getPrincipal();
+        assertEquals(42L, principal.getUserId());
+        assertEquals(UserRoleEnum.USER, principal.getRole());
+        assertTrue(securityContext.getAuthentication().isAuthenticated());
+        assertTrue(request.getSession(false) != null);
         assertEquals("ok", response.getData().getStatus());
         assertEquals("account", response.getData().getType());
         assertEquals("user", response.getData().getCurrentAuthority());
+        verify(csrfTokenRepository).saveToken(null, request, servletResponse);
     }
 
     @Test
@@ -62,7 +87,7 @@ class UserAccountControllerTest {
 
         BusinessException exception = assertThrows(
                 BusinessException.class,
-                () -> controller.currentUser(request)
+                () -> controller.currentUser(null)
         );
 
         assertSame(UserErrorCodeEnum.NOT_LOGGED_IN, exception.getErrorCode());
@@ -70,14 +95,14 @@ class UserAccountControllerTest {
     }
 
     @Test
-    void currentUserShouldQueryFreshUserDataBySessionUserId() {
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.getSession(true).setAttribute(SessionConstants.LOGIN_USER_ID, 42L);
-        when(userAccountService.getCurrentUser(42L)).thenReturn(
-                new CurrentUserDTO(42L, "测试用户", "/avatar.png", "user")
-        );
+    void currentUserShouldQueryFreshDataByAuthenticatedPrincipal() {
+        CurrentUserDTO currentUserDTO =
+                new CurrentUserDTO(42L, "测试用户", "/avatar.png", "user");
+        LoginUserPrincipal principal =
+                new LoginUserPrincipal(42L, UserRoleEnum.USER);
+        when(userAccountService.getCurrentUser(42L)).thenReturn(currentUserDTO);
 
-        BaseResponse<CurrentUserVO> response = controller.currentUser(request);
+        BaseResponse<CurrentUserVO> response = controller.currentUser(principal);
 
         CurrentUserVO currentUser = response.getData();
         assertEquals("42", currentUser.getUserId());
@@ -91,11 +116,13 @@ class UserAccountControllerTest {
     void logoutShouldInvalidateExistingSession() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         MockHttpSession session = (MockHttpSession) request.getSession(true);
+        MockHttpServletResponse servletResponse = new MockHttpServletResponse();
 
-        BaseResponse<Void> response = controller.logout(request);
+        BaseResponse<Void> response = controller.logout(request, servletResponse);
 
         assertTrue(session.isInvalid());
         assertNull(response.getData());
+        verify(csrfTokenRepository).saveToken(null, request, servletResponse);
     }
 
     @Test
@@ -105,13 +132,14 @@ class UserAccountControllerTest {
         requestDTO.setPassword("Passw0rd!");
         requestDTO.setConfirm("Passw0rd!");
         when(userAccountService.register("testUser", "Passw0rd!", "Passw0rd!"))
-                .thenReturn(42L);
+                .thenReturn(new RegisterResultDTO(42L, "testUser"));
 
         BaseResponse<RegisterUserVO> response = controller.register(requestDTO);
 
         assertEquals("ok", response.getData().getStatus());
         assertEquals("account", response.getData().getType());
         assertEquals("guest", response.getData().getCurrentAuthority());
+        assertEquals("testUser", response.getData().getUsername());
         verify(userAccountService).register("testUser", "Passw0rd!", "Passw0rd!");
     }
 }

@@ -1,5 +1,13 @@
 server:
   port: 8080
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
+        # 生产环境通过 SESSION_COOKIE_SECURE=true 强制 Cookie 仅经 HTTPS 发送。
+        secure: ${SESSION_COOKIE_SECURE:false}
 
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml

@@ -1,0 +1,230 @@
+package com.lcq.usercenterbackend.security;
+
+import com.lcq.usercenterbackend.common.PageResult;
+import com.lcq.usercenterbackend.common.exception.BusinessException;
+import com.lcq.usercenterbackend.config.SecurityConfig;
+import com.lcq.usercenterbackend.user.controller.UserAccountController;
+import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
+import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
+import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
+import com.lcq.usercenterbackend.user.mapper.UserAccountMapper;
+import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
+import com.lcq.usercenterbackend.user.service.UserAccountService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Collections;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = {
+        UserAccountController.class,
+        CsrfTokenController.class
+})
+@Import({
+        SecurityConfig.class,
+        SecurityErrorResponseWriter.class,
+        RestAuthenticationEntryPoint.class,
+        RestAccessDeniedHandler.class,
+        SecurityAuthorizationTest.AdminTestController.class
+})
+class SecurityAuthorizationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockBean
+    private UserAccountService userAccountService;
+
+    // 主应用上的 @MapperScan 在 WebMvcTest 中仍会注册 Mapper，需要用 Mock 隔离数据库。
+    @MockBean
+    private UserAccountMapper userAccountMapper;
+
+    @Test
+    void loginShouldRequireCsrfTokenEvenThoughItDoesNotRequireAuthentication() throws Exception {
+        mockMvc.perform(post("/api/login/account")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"normalUser\",\"password\":\"Passw0rd!\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0206"));
+
+        verify(userAccountService, never()).login("normalUser", "Passw0rd!");
+    }
+
+    @Test
+    void loginShouldSucceedWithCsrfTokenWithoutAuthentication() throws Exception {
+        when(userAccountService.login("normalUser", "Passw0rd!"))
+                .thenReturn(new LoginResultDTO(1L, "user"));
+
+        MvcResult loginResult = mockMvc.perform(post("/api/login/account")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"normalUser\",\"password\":\"Passw0rd!\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"))
+                .andExpect(jsonPath("$.data.currentAuthority").value("user"))
+                .andReturn();
+
+        // 模拟浏览器继续携带同一个 JSESSIONID，验证框架能自动恢复登录身份。
+        MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
+        assertNotNull(session);
+        when(userAccountService.getCurrentUser(1L))
+                .thenReturn(new CurrentUserDTO(1L, "普通用户", null, "user"));
+
+        mockMvc.perform(get("/api/currentUser").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.userid").value("1"))
+                .andExpect(jsonPath("$.data.access").value("user"));
+    }
+
+    @Test
+    void disabledAccountLoginShouldReturnForbiddenWithBusinessCode() throws Exception {
+        when(userAccountService.login("disabledUser", "Passw0rd!"))
+                .thenThrow(new BusinessException(UserErrorCodeEnum.ACCOUNT_DISABLED));
+
+        mockMvc.perform(post("/api/login/account")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"disabledUser\",\"password\":\"Passw0rd!\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0202"))
+                .andExpect(jsonPath("$.message").value("账号已被禁用"));
+    }
+
+    @Test
+    void protectedApiShouldRejectAnonymousRequest() throws Exception {
+        mockMvc.perform(get("/api/currentUser"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("A0201"));
+    }
+
+    @Test
+    void ordinaryApiShouldAllowLoggedInUser() throws Exception {
+        when(userAccountService.searchUsers(any()))
+                .thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+
+        mockMvc.perform(get("/api/users/search").with(loginAs(1L, "user")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"));
+    }
+
+    @Test
+    void currentUserShouldExposeFreshRole() throws Exception {
+        when(userAccountService.getCurrentUser(2L))
+                .thenReturn(new CurrentUserDTO(
+                        2L, "用户2", "/avatar.png", "admin"));
+
+        mockMvc.perform(get("/api/currentUser").with(loginAs(2L, "admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.userid").value("2"))
+                .andExpect(jsonPath("$.data.access").value("admin"));
+    }
+
+    @Test
+    void adminApiShouldRejectOrdinaryUser() throws Exception {
+        mockMvc.perform(get("/api/admin/test").with(loginAs(1L, "user")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0205"));
+    }
+
+    @Test
+    void adminApiShouldAllowAdministrator() throws Exception {
+        mockMvc.perform(get("/api/admin/test").with(loginAs(2L, "admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"));
+    }
+
+    @Test
+    void adminApiShouldAllowSuperAdministrator() throws Exception {
+        mockMvc.perform(get("/api/admin/test").with(loginAs(5L, "super_admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"));
+    }
+
+    @Test
+    void disabledAccountShouldBeRejectedWhenCurrentUserIsReloaded() throws Exception {
+        when(userAccountService.getCurrentUser(3L))
+                .thenThrow(new BusinessException(UserErrorCodeEnum.ACCOUNT_DISABLED));
+
+        mockMvc.perform(get("/api/currentUser").with(loginAs(3L, "user")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0202"));
+    }
+
+    @Test
+    void csrfEndpointShouldIssueSessionBackedToken() throws Exception {
+        mockMvc.perform(get("/api/auth/csrf"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.headerName").value("X-CSRF-TOKEN"))
+                .andExpect(jsonPath("$.data.token").isNotEmpty());
+    }
+
+    @Test
+    void authenticatedWriteShouldRequireCsrfToken() throws Exception {
+        mockMvc.perform(delete("/api/account").with(loginAs(1L, "user")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0206"));
+
+        verify(userAccountService, never()).deleteUser(1L);
+    }
+
+    @Test
+    void authenticatedWriteShouldPassWithCsrfToken() throws Exception {
+        when(userAccountService.deleteUser(1L)).thenReturn(true);
+
+        mockMvc.perform(delete("/api/account")
+                        .with(loginAs(1L, "user"))
+                        .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"));
+
+        verify(userAccountService).deleteUser(1L);
+    }
+
+    private RequestPostProcessor loginAs(long userId, String access) {
+        UserRoleEnum role = UserRoleEnum.fromAccess(access).orElseThrow();
+        LoginUserPrincipal principal = new LoginUserPrincipal(userId, role);
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken(
+                        principal,
+                        null,
+                        Collections.singletonList(
+                                new SimpleGrantedAuthority(role.getAuthority()))
+                );
+        return authentication(authentication);
+    }
+
+    @RestController
+    @RequestMapping("/api/admin")
+    static class AdminTestController {
+
+        @GetMapping("/test")
+        public com.lcq.usercenterbackend.common.BaseResponse<Void> test() {
+            return com.lcq.usercenterbackend.common.BaseResponse.success(null);
+        }
+    }
+}

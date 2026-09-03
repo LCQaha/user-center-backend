@@ -21,6 +21,8 @@ public enum UserErrorCodeEnum implements ErrorCode {
     ACCOUNT_DISABLED("A0202", "账号已被禁用"),
     ACCOUNT_CANCELLED("A0203", "账号已注销"),
     ACCOUNT_UNAVAILABLE("A0204", "账号状态异常"),
+    ACCESS_DENIED("A0205", "当前账号无权访问该资源"),
+    CSRF_VALIDATION_FAILED("A0206", "请求安全校验失败，请重新获取安全令牌"),
 
     USER_SAVE_FAILED("B0101", "用户保存失败"),
     LOGIN_TIME_UPDATE_FAILED("B0201", "登录信息更新失败"),

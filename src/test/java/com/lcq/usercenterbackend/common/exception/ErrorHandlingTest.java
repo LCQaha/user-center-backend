@@ -4,6 +4,8 @@ import com.lcq.usercenterbackend.common.BaseResponse;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -18,14 +20,34 @@ class ErrorHandlingTest {
                 "该账号已被注册"
         );
 
-        BaseResponse<Void> response =
+        ResponseEntity<BaseResponse<Void>> responseEntity =
                 new GlobalExceptionHandler().handleBusinessException(exception);
+        BaseResponse<Void> response = responseEntity.getBody();
 
         assertSame(UserErrorCodeEnum.ACCOUNT_ALREADY_EXISTS, exception.getErrorCode());
+        assertEquals(HttpStatus.OK, responseEntity.getStatusCode());
         assertEquals("A0111", exception.getCode());
         assertEquals("A0111", response.getCode());
         assertEquals("该账号已被注册", response.getMessage());
         assertNull(response.getData());
+    }
+
+    @Test
+    void authenticationBusinessExceptionShouldUseHttpStatus() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        assertEquals(
+                HttpStatus.UNAUTHORIZED,
+                handler.handleBusinessException(
+                        new BusinessException(UserErrorCodeEnum.NOT_LOGGED_IN))
+                        .getStatusCode()
+        );
+        assertEquals(
+                HttpStatus.FORBIDDEN,
+                handler.handleBusinessException(
+                        new BusinessException(UserErrorCodeEnum.ACCOUNT_DISABLED))
+                        .getStatusCode()
+        );
     }
 
     @Test

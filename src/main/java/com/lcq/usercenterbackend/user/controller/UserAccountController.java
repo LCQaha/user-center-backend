@@ -2,22 +2,30 @@ package com.lcq.usercenterbackend.user.controller;
 
 import com.lcq.usercenterbackend.common.BaseResponse;
 import com.lcq.usercenterbackend.common.PageResult;
-import com.lcq.usercenterbackend.common.SessionConstants;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
+import com.lcq.usercenterbackend.security.LoginUserPrincipal;
 import com.lcq.usercenterbackend.user.dto.*;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
+import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
 import com.lcq.usercenterbackend.user.service.UserAccountService;
 import com.lcq.usercenterbackend.user.vo.CurrentUserVO;
 import com.lcq.usercenterbackend.user.vo.LoginResultVO;
 import com.lcq.usercenterbackend.user.vo.PublicUserVO;
 import com.lcq.usercenterbackend.user.vo.RegisterUserVO;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import javax.validation.Valid;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Collections;
 
 @RestController
 @RequestMapping("/api")
@@ -26,25 +34,51 @@ public class UserAccountController {
     private static final String LOGIN_TYPE_ACCOUNT = "account";
 
     private final UserAccountService userAccountService;
+    private final CsrfTokenRepository csrfTokenRepository;
 
-    public UserAccountController(UserAccountService userAccountService) {
+    public UserAccountController(UserAccountService userAccountService,
+                                 CsrfTokenRepository csrfTokenRepository) {
         this.userAccountService = userAccountService;
+        this.csrfTokenRepository = csrfTokenRepository;
     }
 
     @PostMapping("/login/account")
     public BaseResponse<LoginResultVO> login(
             @Valid @RequestBody UserLoginRequestDTO userLoginRequestDTO,
-            HttpServletRequest request) {
+            HttpServletRequest request,
+            HttpServletResponse response) {
         LoginResultDTO loginResult = userAccountService.login(
                 userLoginRequestDTO.getUsername(),
                 userLoginRequestDTO.getPassword()
         );
 
-        HttpSession session = request.getSession(true);
+        UserRoleEnum role = UserRoleEnum.fromAccess(loginResult.getAccess())
+                .orElseThrow(() -> new BusinessException(
+                        UserErrorCodeEnum.ACCOUNT_UNAVAILABLE));
+
+        // CSRF 校验阶段通常已经建立 Session；这里确保 Session 存在。
+        request.getSession(true);
         // 登录前后权限发生变化，更换 Session ID，防止 Session 固定攻击。
         request.changeSessionId();
-        // Session 仅保存稳定、最小的用户标识，用户展示信息由 currentUser 实时查询。
-        session.setAttribute(SessionConstants.LOGIN_USER_ID, loginResult.getUserId());
+
+        LoginUserPrincipal principal = new LoginUserPrincipal(loginResult.getUserId(), role);
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken(
+                        principal,
+                        null,
+                        Collections.singletonList(
+                                new SimpleGrantedAuthority(role.getAuthority()))
+                );
+        authentication.setDetails(
+                new WebAuthenticationDetailsSource().buildDetails(request));
+
+        // 放入 Spring Security 上下文；请求结束时框架会自动保存到 HttpSession。
+        SecurityContext securityContext = SecurityContextHolder.createEmptyContext();
+        securityContext.setAuthentication(authentication);
+        SecurityContextHolder.setContext(securityContext);
+
+        // 身份发生变化后废弃匿名阶段的 CSRF Token，客户端需重新获取。
+        csrfTokenRepository.saveToken(null, request, response);
 
         LoginResultVO loginResultVO = new LoginResultVO(
                 "ok",
@@ -57,7 +91,7 @@ public class UserAccountController {
     @PostMapping("/register")
     public BaseResponse<RegisterUserVO> register(
             @Valid @RequestBody UserRegisterRequestDTO userRegisterRequestDTO) {
-        userAccountService.register(
+        RegisterResultDTO registerResult = userAccountService.register(
                 userRegisterRequestDTO.getUsername(),
                 userRegisterRequestDTO.getPassword(),
                 userRegisterRequestDTO.getConfirm()
@@ -67,15 +101,17 @@ public class UserAccountController {
         RegisterUserVO registerUserVO = new RegisterUserVO(
                 "ok",
                 LOGIN_TYPE_ACCOUNT,
-                "guest"
+                "guest",
+                registerResult.getUserAccount()
         );
         return BaseResponse.success(registerUserVO);
     }
 
     @GetMapping("/currentUser")
-    public BaseResponse<CurrentUserVO> currentUser(HttpServletRequest request) {
-        Long userId = getLoginUserId(request);
-        CurrentUserDTO currentUser = userAccountService.getCurrentUser(userId);
+    public BaseResponse<CurrentUserVO> currentUser(
+            @AuthenticationPrincipal LoginUserPrincipal loginUser) {
+        CurrentUserDTO currentUser = userAccountService.getCurrentUser(
+                requireLoginUser(loginUser).getUserId());
 
         CurrentUserVO currentUserVO = new CurrentUserVO(
                 String.valueOf(currentUser.getUserId()),
@@ -87,25 +123,15 @@ public class UserAccountController {
     }
 
     @PostMapping("/login/outLogin")
-    public BaseResponse<Void> logout(HttpServletRequest request) {
+    public BaseResponse<Void> logout(HttpServletRequest request,
+                                     HttpServletResponse response) {
         HttpSession session = request.getSession(false);
+        csrfTokenRepository.saveToken(null, request, response);
         if (session != null) {
             session.invalidate();
         }
+        SecurityContextHolder.clearContext();
         return BaseResponse.success(null);
-    }
-
-    private Long getLoginUserId(HttpServletRequest request) {
-        HttpSession session = request.getSession(false);
-        if (session == null) {
-            throw new BusinessException(UserErrorCodeEnum.NOT_LOGGED_IN);
-        }
-
-        Object loginUserId = session.getAttribute(SessionConstants.LOGIN_USER_ID);
-        if (!(loginUserId instanceof Long)) {
-            throw new BusinessException(UserErrorCodeEnum.NOT_LOGGED_IN);
-        }
-        return (Long) loginUserId;
     }
 
     @GetMapping("/users/search")
@@ -115,18 +141,30 @@ public class UserAccountController {
     }
 
     @DeleteMapping("/account")
-    public BaseResponse<Void> deleteUser(HttpServletRequest request) {
-        // 1. 只信任 Session 里的登录态，绝不从请求参数里拿要删的目标
-        Long userId = getLoginUserId(request);   // 复用现有方法，内部已校验 Long 类型
+    public BaseResponse<Void> deleteUser(
+            @AuthenticationPrincipal LoginUserPrincipal loginUser,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        // 1. 只信任由 Session 恢复出的当前身份，绝不从请求参数里拿要删的目标
+        Long userId = requireLoginUser(loginUser).getUserId();
 
         // 2. 按 ID 逻辑删除
         userAccountService.deleteUser(userId);
 
         // 3. 删除成功后立刻让会话失效（复用 logout 第 92～96 行的写法）
         HttpSession session = request.getSession(false);
+        csrfTokenRepository.saveToken(null, request, response);
         if (session != null) {
             session.invalidate();
         }
+        SecurityContextHolder.clearContext();
         return BaseResponse.success(null);
+    }
+
+    private LoginUserPrincipal requireLoginUser(LoginUserPrincipal loginUser) {
+        if (loginUser == null) {
+            throw new BusinessException(UserErrorCodeEnum.NOT_LOGGED_IN);
+        }
+        return loginUser;
     }
 }

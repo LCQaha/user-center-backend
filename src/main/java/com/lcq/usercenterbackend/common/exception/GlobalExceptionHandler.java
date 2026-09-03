@@ -2,7 +2,10 @@ package com.lcq.usercenterbackend.common.exception;
 
 import com.lcq.usercenterbackend.common.BaseResponse;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
+import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -19,13 +22,29 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
-    public BaseResponse<Void> handleBusinessException(
+    public ResponseEntity<BaseResponse<Void>> handleBusinessException(
             BusinessException exception) {
+        return ResponseEntity
+                .status(resolveBusinessHttpStatus(exception))
+                .body(BaseResponse.error(
+                        exception.getErrorCode(),
+                        exception.getMessage()
+                ));
+    }
 
-        return BaseResponse.error(
-                exception.getErrorCode(),
-                exception.getMessage()
-        );
+    private HttpStatus resolveBusinessHttpStatus(BusinessException exception) {
+        if (exception.getErrorCode() == UserErrorCodeEnum.NOT_LOGGED_IN
+                || exception.getErrorCode() == UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID) {
+            return HttpStatus.UNAUTHORIZED;
+        }
+        if (exception.getErrorCode() == UserErrorCodeEnum.ACCOUNT_DISABLED
+                || exception.getErrorCode() == UserErrorCodeEnum.ACCOUNT_CANCELLED
+                || exception.getErrorCode() == UserErrorCodeEnum.ACCOUNT_UNAVAILABLE
+                || exception.getErrorCode() == UserErrorCodeEnum.ACCESS_DENIED
+                || exception.getErrorCode() == UserErrorCodeEnum.CSRF_VALIDATION_FAILED) {
+            return HttpStatus.FORBIDDEN;
+        }
+        return HttpStatus.OK;
     }
 
     /**
