@@ -1,0 +1,417 @@
+# 账号封禁规划
+
+## 目标
+
+账号封禁属于账号状态管理，不阻塞第一阶段权限框架。本阶段先完成登录态与角色权限框架；本文给出后续可以直接落地的最小封禁模型、建表语句和实现范例，但暂不修改业务代码。
+
+## 当前可复用能力
+
+`user_account.status` 当前约定：
+
+- `0`：正常，可以登录和访问受保护接口。
+- `1`：禁用，不允许登录；已登录用户再次请求时应终止 Session。
+- `2`：注销，不允许登录；已登录用户再次请求时应终止 Session。
+
+当前权限框架使用 Spring Security 原生 `SecurityContext + HttpSession`。登录时会检查账号状态；后续请求由框架根据 `JSESSIONID` 恢复登录身份，不会为了鉴权而每次查询数据库。
+
+因此，直接在数据库中修改 `status` 不会自动清除已经登录的 Session。后续实现封禁、注销或角色变更接口时，必须在数据库事务提交成功后统一失效该用户的现有 Session。这样既保留原生 Session 的简单模型，也不会让旧权限一直有效。
+
+## 第一阶段返回约定
+
+| 场景 | HTTP 状态 | 业务码 | 用户提示 |
+| --- | ---: | --- | --- |
+| 未登录或 Session 过期 | 401 | `A0201` | 请先登录 |
+| 账号被禁用 | 403 | `A0202` | 账号已被禁用 |
+| 账号已注销 | 403 | `A0203` | 账号已注销 |
+| 账号状态未知 | 403 | `A0204` | 账号状态异常 |
+| 已登录但角色不足 | 403 | `A0205` | 当前账号无权访问该资源 |
+
+前端收到 `A0202`、`A0203` 或 `A0204` 时，应清除当前用户状态并跳转登录页；收到 `A0205` 时只展示无权限提示或 403 页面，不应退出登录。
+
+## 后续封禁详情
+
+需要展示封禁原因、期限和历史时，再增加独立的 `user_ban_record` 表。建议字段包括：
+
+- 被封禁用户 ID。
+- 封禁类型和用户可见原因。
+- 内部备注。
+- 开始时间和结束时间，结束时间为空表示永久封禁。
+- 执行管理员 ID。
+- 解除管理员、解除原因和解除时间。
+- 记录状态：生效中、已解除、已到期。
+
+`user_account.status` 继续保存当前状态，供鉴权快速判断；`user_ban_record` 保存详情和历史，不通过删除记录表示解封。
+
+## 最小建表语句
+
+以下 DDL 兼容当前项目使用的 MySQL 5.7。第一版只处理“整个账号禁止使用”，暂不区分发帖、评论等局部封禁。
+
+```sql
+CREATE TABLE `user_ban_record` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '封禁记录ID',
+    `user_id` BIGINT NOT NULL COMMENT '被封禁用户ID',
+    `reason` VARCHAR(500) NOT NULL COMMENT '向用户展示的封禁原因',
+    `internal_remark` VARCHAR(1000) DEFAULT NULL COMMENT '仅管理员可见的内部备注',
+    `start_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '封禁开始时间',
+    `end_at` DATETIME DEFAULT NULL COMMENT '封禁结束时间，NULL表示永久封禁',
+    `record_status` TINYINT NOT NULL DEFAULT 0 COMMENT '0生效中，1已解除，2已到期',
+    `operator_id` BIGINT NOT NULL COMMENT '执行封禁的管理员ID',
+    `revoked_by` BIGINT DEFAULT NULL COMMENT '解除封禁的管理员ID',
+    `revoked_reason` VARCHAR(500) DEFAULT NULL COMMENT '解除封禁原因',
+    `revoked_at` DATETIME DEFAULT NULL COMMENT '解除封禁时间',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_ban_user_status` (`user_id`, `record_status`),
+    KEY `idx_ban_end_at` (`record_status`, `end_at`),
+    KEY `idx_ban_operator` (`operator_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户封禁记录表';
+```
+
+第一版不增加外键，原因是 `user_account` 使用逻辑删除，而封禁记录属于需要长期保留的审计信息。用户和管理员是否存在由 Service 层校验。
+
+MySQL 5.7 没有适合本场景的“只允许一条生效记录”部分唯一索引，因此下面两条约束由事务内的 Service 保证：
+
+- 一个用户同一时间最多存在一条 `record_status = 0` 的记录。
+- `end_at` 不为空时必须晚于 `start_at`。
+
+`user_account` 暂时不需要增加封禁详情字段，继续用现有 `status = 1` 表示当前被禁用。鉴权先查用户表，只有发现 `status = 1` 时才查封禁记录，因此正常请求不会多一次封禁表查询。
+
+## 推荐代码位置
+
+```text
+com.lcq.usercenterbackend.user
+├─ controller/admin
+│  └─ AdminUserBanController.java
+├─ dto/admin
+│  ├─ BanUserRequestDTO.java
+│  └─ UnbanUserRequestDTO.java
+├─ model/do_
+│  └─ UserBanRecordDO.java
+├─ model/enums
+│  └─ BanRecordStatusEnum.java
+├─ mapper
+│  └─ UserBanRecordMapper.java
+├─ service
+│  ├─ UserBanService.java
+│  └─ impl/UserBanServiceImpl.java
+└─ vo
+   ├─ BanNoticeVO.java
+   └─ AdminBanRecordVO.java
+```
+
+- `BanNoticeVO` 只包含允许普通用户看到的信息。
+- `AdminBanRecordVO` 可以额外包含管理员、内部备注及解除信息。
+- 管理员接口放在 `controller/admin`，并由权限框架保护 `/api/admin/**`。
+
+## DO 范例
+
+```java
+@Data
+@TableName("user_ban_record")
+public class UserBanRecordDO {
+
+    @TableId(type = IdType.AUTO)
+    private Long id;
+
+    private Long userId;
+    private String reason;
+    private String internalRemark;
+    private LocalDateTime startAt;
+    private LocalDateTime endAt;
+    private Integer recordStatus;
+    private Long operatorId;
+    private Long revokedBy;
+    private String revokedReason;
+    private LocalDateTime revokedAt;
+    private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
+}
+```
+
+```java
+public interface UserBanRecordMapper extends BaseMapper<UserBanRecordDO> {
+}
+```
+
+记录状态枚举：
+
+```java
+public enum BanRecordStatusEnum {
+    ACTIVE(0),
+    REVOKED(1),
+    EXPIRED(2);
+
+    private final int code;
+}
+```
+
+## 请求与展示对象范例
+
+管理员封禁请求：
+
+```java
+@Data
+public class BanUserRequestDTO {
+
+    @NotBlank(message = "封禁原因不能为空")
+    @Size(max = 500, message = "封禁原因不能超过500个字符")
+    private String reason;
+
+    @Size(max = 1000, message = "内部备注不能超过1000个字符")
+    private String internalRemark;
+
+    // null 表示永久封禁；非 null 时必须晚于当前时间。
+    private LocalDateTime endAt;
+}
+```
+
+普通用户可见的封禁信息：
+
+```java
+@Data
+@AllArgsConstructor
+public class BanNoticeVO {
+    private String reason;
+    private LocalDateTime startAt;
+    private LocalDateTime endAt;
+    private boolean permanent;
+}
+```
+
+普通用户响应中不得出现 `operatorId`、`internalRemark`、后台证据等内部信息。
+
+## 管理员接口范例
+
+```java
+@RestController
+@RequestMapping("/api/admin/users")
+public class AdminUserBanController {
+
+    private final UserBanService userBanService;
+
+    public AdminUserBanController(UserBanService userBanService) {
+        this.userBanService = userBanService;
+    }
+
+    @PostMapping("/{userId}/ban")
+    @PreAuthorize("hasRole('ADMIN')")
+    public BaseResponse<Void> banUser(
+            @PathVariable Long userId,
+            @Valid @RequestBody BanUserRequestDTO request) {
+        Long operatorId = LoginUserContext.requireUserId();
+        userBanService.banUser(operatorId, userId, request);
+        return BaseResponse.success(null);
+    }
+
+    @PostMapping("/{userId}/unban")
+    @PreAuthorize("hasRole('ADMIN')")
+    public BaseResponse<Void> unbanUser(
+            @PathVariable Long userId,
+            @Valid @RequestBody UnbanUserRequestDTO request) {
+        Long operatorId = LoginUserContext.requireUserId();
+        userBanService.unbanUser(operatorId, userId, request.getReason());
+        return BaseResponse.success(null);
+    }
+
+    @GetMapping("/{userId}/ban-records")
+    @PreAuthorize("hasRole('ADMIN')")
+    public BaseResponse<List<AdminBanRecordVO>> listBanRecords(
+            @PathVariable Long userId) {
+        return BaseResponse.success(userBanService.listBanRecords(userId));
+    }
+}
+```
+
+Controller 不接受前端传入的 `operatorId`，操作者必须从权限框架的当前登录身份中读取。
+
+## Service 事务范例
+
+下面是核心流程示意。具体查询和更新可以使用 MyBatis-Plus 的 `LambdaQueryWrapper`、`LambdaUpdateWrapper` 实现。
+
+```java
+@Transactional(rollbackFor = Exception.class)
+public void banUser(Long operatorId, Long targetUserId, BanUserRequestDTO request) {
+    if (operatorId.equals(targetUserId)) {
+        throw new BusinessException(UserErrorCodeEnum.CANNOT_BAN_SELF);
+    }
+
+    UserAccountDO target = userAccountMapper.selectById(targetUserId);
+    if (target == null) {
+        throw new BusinessException(UserErrorCodeEnum.USER_NOT_FOUND);
+    }
+    if (request.getEndAt() != null
+            && !request.getEndAt().isAfter(LocalDateTime.now())) {
+        throw new BusinessException(CommonErrorCodeEnum.PARAM_ERROR,
+                "封禁截止时间必须晚于当前时间");
+    }
+    if (findActiveBan(targetUserId) != null) {
+        throw new BusinessException(UserErrorCodeEnum.USER_ALREADY_BANNED);
+    }
+
+    UserBanRecordDO record = new UserBanRecordDO();
+    record.setUserId(targetUserId);
+    record.setReason(request.getReason().trim());
+    record.setInternalRemark(trimToNull(request.getInternalRemark()));
+    record.setStartAt(LocalDateTime.now());
+    record.setEndAt(request.getEndAt());
+    record.setRecordStatus(BanRecordStatusEnum.ACTIVE.getCode());
+    record.setOperatorId(operatorId);
+    userBanRecordMapper.insert(record);
+
+    int updated = userAccountMapper.update(
+            null,
+            new LambdaUpdateWrapper<UserAccountDO>()
+                    .eq(UserAccountDO::getId, targetUserId)
+                    .eq(UserAccountDO::getStatus, NORMAL_STATUS)
+                    .set(UserAccountDO::getStatus, DISABLED_STATUS)
+    );
+    if (updated != 1) {
+        throw new BusinessException(UserErrorCodeEnum.USER_BAN_FAILED);
+    }
+}
+```
+
+解封流程也必须在一个事务中完成：
+
+```java
+@Transactional(rollbackFor = Exception.class)
+public void unbanUser(Long operatorId, Long targetUserId, String reason) {
+    UserBanRecordDO activeBan = findActiveBan(targetUserId);
+    if (activeBan == null) {
+        throw new BusinessException(UserErrorCodeEnum.ACTIVE_BAN_NOT_FOUND);
+    }
+
+    int recordUpdated = userBanRecordMapper.update(
+            null,
+            new LambdaUpdateWrapper<UserBanRecordDO>()
+                    .eq(UserBanRecordDO::getId, activeBan.getId())
+                    .eq(UserBanRecordDO::getRecordStatus,
+                            BanRecordStatusEnum.ACTIVE.getCode())
+                    .set(UserBanRecordDO::getRecordStatus,
+                            BanRecordStatusEnum.REVOKED.getCode())
+                    .set(UserBanRecordDO::getRevokedBy, operatorId)
+                    .set(UserBanRecordDO::getRevokedReason, reason.trim())
+                    .set(UserBanRecordDO::getRevokedAt, LocalDateTime.now())
+    );
+
+    int accountUpdated = userAccountMapper.update(
+            null,
+            new LambdaUpdateWrapper<UserAccountDO>()
+                    .eq(UserAccountDO::getId, targetUserId)
+                    .eq(UserAccountDO::getStatus, DISABLED_STATUS)
+                    .set(UserAccountDO::getStatus, NORMAL_STATUS)
+    );
+
+    if (recordUpdated != 1 || accountUpdated != 1) {
+        throw new BusinessException(UserErrorCodeEnum.USER_UNBAN_FAILED);
+    }
+}
+```
+
+并发请求依靠条件更新保证只有一个请求成功；任一步骤失败，整个事务回滚。
+
+## 登录与 Session 失效接入范例
+
+登录时仍然先校验密码，再检查账号状态，避免利用状态提示枚举账号：
+
+```java
+if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+    throw new BusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID);
+}
+
+if (Integer.valueOf(DISABLED_STATUS).equals(user.getStatus())) {
+    BanNoticeVO notice = userBanService.getActiveBanNotice(user.getId());
+    throw new AccountBannedException(notice);
+}
+```
+
+封禁或角色变更成功后发布权限变更事件：
+
+```java
+applicationEventPublisher.publishEvent(
+        new UserAuthorizationChangedEvent(targetUserId)
+);
+```
+
+事务提交后统一让目标用户的登录态失效：
+
+```java
+@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+public void onAuthorizationChanged(UserAuthorizationChangedEvent event) {
+    userSessionService.expireAll(event.getUserId());
+}
+```
+
+`UserSessionService` 的单机实现可以维护“用户 ID -> Session ID”索引；分布式部署时改用 Spring Session + Redis 的索引仓库。会话失效后，用户下一次请求会被 Spring Security 当作未登录请求处理。若需要在这一次请求中直接展示封禁详情，可以另外提供公开的封禁状态查询接口，不要把每次业务请求都改成数据库鉴权。
+
+如果用户表显示已禁用，但没有找到生效中的封禁记录，应记录告警并返回不带详情的 `A0202`，不能因此放行用户。
+
+## 支持错误响应 data
+
+当前项目的 `BaseResponse.error(...)` 会把 `data` 固定为 `null`。如果要结构化展示封禁详情，可以增加一个泛型工厂方法：
+
+```java
+public static <T> BaseResponse<T> error(
+        ErrorCode errorCode,
+        String message,
+        T data) {
+    return new BaseResponse<>(errorCode.getCode(), message, data);
+}
+```
+
+封禁响应示例：
+
+```json
+{
+  "code": "A0202",
+  "message": "账号已被禁用",
+  "data": {
+    "reason": "发布违规内容",
+    "startAt": "2026-09-03T10:00:00",
+    "endAt": "2026-09-10T10:00:00",
+    "permanent": false
+  }
+}
+```
+
+登录接口发现封禁时由全局异常处理器返回该结构；已登录用户的 Session 被失效后，普通受保护接口统一返回 `A0201`。如需继续展示 `A0202` 及详情，由单独的公开状态接口返回。
+
+## 临时封禁到期
+
+第一版采用“请求时懒处理”：查询到生效记录后，如果 `end_at` 已经过期，就在事务中把记录改为 `EXPIRED`，把 `user_account.status` 恢复为正常，然后允许用户重新登录。
+
+后续可以增加定时任务做批量清理，但不能只依赖定时任务，否则任务延迟会造成用户被额外封禁。
+
+## 最小测试清单
+
+- 普通用户不能调用封禁、解封及封禁历史接口，返回 `403/A0205`。
+- 管理员可以封禁普通用户。
+- 管理员不能封禁自己。
+- 管理员不能重复封禁同一个用户。
+- 永久封禁和临时封禁都能正确生成记录。
+- 截止时间早于当前时间时拒绝请求。
+- 被封禁用户无法登录，并能看到公开封禁详情。
+- 已登录用户被封禁后，原 Session 立即失效，下一次受保护请求返回 `401/A0201`。
+- 解封后账号恢复正常，原封禁记录仍然保留。
+- 普通用户响应中不出现管理员 ID 和内部备注。
+
+## 管理员操作约束
+
+- 管理员不能封禁自己。
+- 不允许封禁系统最后一个可用管理员。
+- 封禁、解封和角色变更都要记录操作者、目标用户、原因和时间。
+- 封禁与账号状态更新必须放在同一个事务中。
+- 封禁成功后应让目标用户的现有登录态立即失效。
+- 普通用户只能看到公开封禁原因和截止时间，不能看到内部备注及管理员信息。
+
+## 暂不实施
+
+- 多种范围的局部封禁，例如只禁止发帖或评论。
+- 申诉流程。
+- 自动风控封禁。
+- Redis Session 集中踢下线。
+- 定时扫描临时封禁到期记录。
+
+这些能力在权限框架和管理员基础接口稳定后再分阶段加入。
