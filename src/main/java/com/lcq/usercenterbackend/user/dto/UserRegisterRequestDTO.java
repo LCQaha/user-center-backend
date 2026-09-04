@@ -15,6 +15,12 @@ public class UserRegisterRequestDTO implements Serializable {
      */
     private String username;
 
+    /**
+     * 必填的自定义昵称，去除首尾空白后保存，长度 1～30 个字符。
+     */
+    @NotBlank(message = "昵称不能为空")
+    private String nickname;
+
     @NotBlank(message = "密码不能为空")
     private String password;
 

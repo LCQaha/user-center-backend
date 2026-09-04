@@ -156,7 +156,7 @@ public class UserAccountLoginServiceTest {
     }
 
     private long registerTestUser(String account) {
-        long userId = userAccountService.register(account, TEST_PASSWORD, TEST_PASSWORD)
+        long userId = userAccountService.register(account, account, TEST_PASSWORD, TEST_PASSWORD)
                 .getUserId();
         assertTrue(userId > 0, "登录测试的前置注册应该成功");
         return userId;

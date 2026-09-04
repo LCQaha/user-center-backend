@@ -1,6 +1,8 @@
 package com.lcq.usercenterbackend.service;
 
+import com.lcq.usercenterbackend.common.exception.BusinessException;
 import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
+import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import com.lcq.usercenterbackend.user.mapper.UserAccountMapper;
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.lcq.usercenterbackend.user.service.impl.UserAccountServiceImpl;
@@ -10,6 +12,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -34,7 +39,8 @@ class UserAccountRegistrationUnitTest {
         });
         when(userAccountMapper.updateById(any(UserAccountDO.class))).thenReturn(1);
 
-        RegisterResultDTO result = service.register(null, "Passw0rd!", "Passw0rd!");
+        RegisterResultDTO result =
+                service.register(null, "测试昵称", "Passw0rd!", "Passw0rd!");
 
         assertEquals(42L, result.getUserId());
         assertEquals("100042", result.getUserAccount());
@@ -42,7 +48,9 @@ class UserAccountRegistrationUnitTest {
         ArgumentCaptor<UserAccountDO> insertedCaptor =
                 ArgumentCaptor.forClass(UserAccountDO.class);
         verify(userAccountMapper).insert(insertedCaptor.capture());
-        assertTrue(insertedCaptor.getValue().getUserAccount().startsWith("tmp_"));
+        UserAccountDO insertedUser = insertedCaptor.getValue();
+        assertTrue(insertedUser.getUserAccount().startsWith("tmp_"));
+        assertEquals("测试昵称", insertedUser.getNickname());
 
         ArgumentCaptor<UserAccountDO> updatedCaptor =
                 ArgumentCaptor.forClass(UserAccountDO.class);
@@ -50,7 +58,8 @@ class UserAccountRegistrationUnitTest {
         UserAccountDO accountUpdate = updatedCaptor.getValue();
         assertEquals(42L, accountUpdate.getId());
         assertEquals("100042", accountUpdate.getUserAccount());
-        assertEquals("100042", accountUpdate.getNickname());
+        // 默认账号回填只更新登录账号，不应覆盖用户自定义的昵称。
+        assertNull(accountUpdate.getNickname());
     }
 
     @Test
@@ -69,10 +78,47 @@ class UserAccountRegistrationUnitTest {
         });
 
         RegisterResultDTO result =
-                service.register("  customAccount  ", "Passw0rd!", "Passw0rd!");
+                service.register("  customAccount  ", "  新昵称  ", "Passw0rd!", "Passw0rd!");
 
         assertEquals(42L, result.getUserId());
         assertEquals("customAccount", result.getUserAccount());
+        ArgumentCaptor<UserAccountDO> insertedCaptor =
+                ArgumentCaptor.forClass(UserAccountDO.class);
+        verify(userAccountMapper).insert(insertedCaptor.capture());
+        // 昵称与账号一样会去除首尾空白后保存。
+        assertEquals("新昵称", insertedCaptor.getValue().getNickname());
         verify(userAccountMapper, never()).updateById(any(UserAccountDO.class));
+    }
+
+    @Test
+    void registerShouldRejectBlankNickname() {
+        PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        UserAccountServiceImpl service = new UserAccountServiceImpl(passwordEncoder);
+        ReflectionTestUtils.setField(service, "baseMapper", userAccountMapper);
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> service.register(null, "   ", "Passw0rd!", "Passw0rd!")
+        );
+
+        assertSame(UserErrorCodeEnum.NICKNAME_EMPTY, exception.getErrorCode());
+        verify(userAccountMapper, never()).insert(any(UserAccountDO.class));
+    }
+
+    @Test
+    void registerShouldRejectNicknameLongerThanThirtyChars() {
+        PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        UserAccountServiceImpl service = new UserAccountServiceImpl(passwordEncoder);
+        ReflectionTestUtils.setField(service, "baseMapper", userAccountMapper);
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> service.register(null, "超长".repeat(16), "Passw0rd!", "Passw0rd!")
+        );
+
+        assertSame(UserErrorCodeEnum.NICKNAME_TOO_LONG, exception.getErrorCode());
+        verify(userAccountMapper, never()).insert(any(UserAccountDO.class));
     }
 }

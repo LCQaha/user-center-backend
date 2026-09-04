@@ -131,9 +131,11 @@ class UserAccountControllerTest {
     void registerShouldNotTreatRegistrationAsLogin() {
         UserRegisterRequestDTO requestDTO = new UserRegisterRequestDTO();
         requestDTO.setUsername("testUser");
+        requestDTO.setNickname("测试昵称");
         requestDTO.setPassword("Passw0rd!");
         requestDTO.setConfirm("Passw0rd!");
-        when(userAccountService.register("testUser", "Passw0rd!", "Passw0rd!"))
+        when(userAccountService.register(
+                "testUser", "测试昵称", "Passw0rd!", "Passw0rd!"))
                 .thenReturn(new RegisterResultDTO(42L, "testUser"));
 
         BaseResponse<RegisterUserVO> response = controller.register(requestDTO);
@@ -142,7 +144,8 @@ class UserAccountControllerTest {
         assertEquals("account", response.getData().getType());
         assertEquals("guest", response.getData().getCurrentAuthority());
         assertEquals("testUser", response.getData().getUsername());
-        verify(userAccountService).register("testUser", "Passw0rd!", "Passw0rd!");
+        verify(userAccountService).register(
+                "testUser", "测试昵称", "Passw0rd!", "Passw0rd!");
     }
 
     @Test

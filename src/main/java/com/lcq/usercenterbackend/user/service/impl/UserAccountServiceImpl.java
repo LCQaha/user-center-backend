@@ -24,6 +24,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -50,6 +52,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private static final long DEFAULT_ACCOUNT_OFFSET = 100_000L;
     private static final String TEMPORARY_ACCOUNT_PREFIX = "tmp_";
     private static final int MIN_PASSWORD_LENGTH = 8;
+    private static final int MAX_NICKNAME_LENGTH = 30;
     // BCrypt只能处理前72字节
     private static final int MAX_BCRYPT_PASSWORD_BYTES = 72;
     private static final int DEFAULT_GENDER = 0;
@@ -72,14 +75,23 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     @Transactional(rollbackFor = Exception.class)
     @Override
     public RegisterResultDTO register(
-            String userAccount, String password, String confirmPassword) {
-        // 账号允许为空；密码与确认密码仍然必须提供。
+            String userAccount, String nickname, String password, String confirmPassword) {
+        // 账号允许为空；昵称、密码与确认密码仍然必须提供。
         if (!StringUtils.hasText(password)
                 || !StringUtils.hasText(confirmPassword)) {
             throw new BusinessException(
                     CommonErrorCodeEnum.PARAM_ERROR,
                     "密码和确认密码不能为空"
             );
+        }
+
+        // 昵称必填：去除首尾空白后长度须为 1～30 个字符。
+        String trimmedNickname = nickname == null ? null : nickname.trim();
+        if (!StringUtils.hasText(trimmedNickname)) {
+            throw new BusinessException(UserErrorCodeEnum.NICKNAME_EMPTY);
+        }
+        if (trimmedNickname.length() > MAX_NICKNAME_LENGTH) {
+            throw new BusinessException(UserErrorCodeEnum.NICKNAME_TOO_LONG);
         }
 
         // 有输入时使用自定义账号；null、空字符串和纯空白均表示使用默认账号。
@@ -118,11 +130,11 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         UserAccountDO user = new UserAccountDO();
         user.setUserAccount(account);
         user.setPasswordHash(passwordEncoder.encode(password));
-        user.setNickname(account);
+        user.setNickname(trimmedNickname);
         user.setGender(DEFAULT_GENDER);
         user.setStatus(NORMAL_STATUS);
         user.setRole(UserRoleEnum.USER.getCode());
-        user.setAvatarUrl("https://api.dicebear.com/9.x/notionists/svg?seed=" + user.getNickname());
+        user.setAvatarUrl(buildAvatarUrl(trimmedNickname));
 
         try {
             boolean saved = save(user);
@@ -131,14 +143,13 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
                 throw new BusinessException(UserErrorCodeEnum.USER_SAVE_FAILED);
             }
 
+            // 默认账号依赖自增 ID：拿到 ID 后仅回填最终登录账号；
+            // 昵称与头像在插入时已按用户提供的昵称生成，无需再次覆盖。
             if (!customAccount) {
                 account = String.valueOf(Math.addExact(user.getId(), DEFAULT_ACCOUNT_OFFSET));
                 UserAccountDO accountUpdate = new UserAccountDO();
                 accountUpdate.setId(user.getId());
                 accountUpdate.setUserAccount(account);
-                accountUpdate.setNickname(account);
-                accountUpdate.setAvatarUrl(
-                        "https://api.dicebear.com/9.x/notionists/svg?seed=" + account);
                 if (!updateById(accountUpdate)) {
                     log.error("注册失败：默认账号更新失败，用户 ID：{}", user.getId());
                     throw new BusinessException(UserErrorCodeEnum.USER_SAVE_FAILED);
@@ -351,6 +362,20 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private String createTemporaryAccount() {
         return TEMPORARY_ACCOUNT_PREFIX
                 + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    }
+
+    /**
+     * 生成默认头像地址，昵称作为渲染种子并做 URL 编码，
+     * 避免中文等字符破坏查询参数格式。
+     */
+    private String buildAvatarUrl(String seed) {
+        try {
+            return "https://api.dicebear.com/9.x/notionists/svg?seed="
+                    + URLEncoder.encode(seed, "UTF-8");
+        } catch (UnsupportedEncodingException exception) {
+            // UTF-8 是 Java 平台必须支持的编码，此处仅作防御。
+            return "https://api.dicebear.com/9.x/notionists/svg?seed=" + seed;
+        }
     }
 
 }

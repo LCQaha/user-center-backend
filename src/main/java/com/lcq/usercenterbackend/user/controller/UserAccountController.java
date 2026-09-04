@@ -93,6 +93,7 @@ public class UserAccountController {
             @Valid @RequestBody UserRegisterRequestDTO userRegisterRequestDTO) {
         RegisterResultDTO registerResult = userAccountService.register(
                 userRegisterRequestDTO.getUsername(),
+                userRegisterRequestDTO.getNickname(),
                 userRegisterRequestDTO.getPassword(),
                 userRegisterRequestDTO.getConfirm()
         );

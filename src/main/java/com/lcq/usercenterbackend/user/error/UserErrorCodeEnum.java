@@ -12,9 +12,11 @@ public enum UserErrorCodeEnum implements ErrorCode {
 
     ACCOUNT_FORMAT_INVALID("A0110", "账号格式错误"),
     ACCOUNT_ALREADY_EXISTS("A0111", "账号已存在"),
+    NICKNAME_EMPTY("A0120", "昵称不能为空"),
     PASSWORD_TOO_SHORT("A0121", "密码长度不能少于 8 位"),
     PASSWORD_TOO_LONG("A0122", "密码不能超过 72 个 UTF-8 字节"),
     PASSWORD_MISMATCH("A0123", "两次输入的密码不一致"),
+    NICKNAME_TOO_LONG("A0124", "昵称不能超过 30 个字符"),
 
     NOT_LOGGED_IN("A0201", "请先登录"),
     ACCOUNT_OR_PASSWORD_INVALID("A0210", "账号或密码错误"),

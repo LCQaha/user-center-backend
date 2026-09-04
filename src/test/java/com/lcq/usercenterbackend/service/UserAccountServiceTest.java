@@ -86,9 +86,9 @@ public class UserAccountServiceTest {
         String account = newTestAccount();
         String password = "Passw0rd!";
 
-        // 账号首尾的空格应该在注册时被去掉。
+        // 账号与昵称首尾的空格都应该在注册时被去掉。
         RegisterResultDTO registerResult = userAccountService.register(
-                "  " + account + "  ", password, password);
+                "  " + account + "  ", "  张三  ", password, password);
         long userId = registerResult.getUserId();
 
         assertTrue(userId > 0, "注册成功后应该返回用户 ID");
@@ -98,13 +98,20 @@ public class UserAccountServiceTest {
         assertAll(
                 () -> assertNotNull(dbUser, "注册用户应该已经写入数据库"),
                 () -> assertEquals(account, dbUser.getUserAccount(), "数据库应该保存去除空格后的账号"),
-                () -> assertEquals(account, dbUser.getNickname(), "新用户默认使用账号作为昵称"),
+                () -> assertEquals("张三", dbUser.getNickname(), "数据库应该保存去除空格后的昵称"),
                 () -> assertEquals(0, dbUser.getGender(), "新用户性别默认为未知"),
                 () -> assertEquals(0, dbUser.getStatus(), "新用户状态默认为正常"),
                 () -> assertEquals(0, dbUser.getRole(), "新用户角色编码默认为 0"),
                 () -> assertNotNull(dbUser.getCreatedAt(), "数据库应该自动填写创建时间"),
                 () -> assertNotNull(dbUser.getUpdatedAt(), "数据库应该自动填写更新时间"),
                 () -> assertNotEquals(password, dbUser.getPasswordHash(), "数据库不能保存明文密码")
+        );
+
+        // 头像种子取自昵称且做了 URL 编码（张三 的 UTF-8 编码）。
+        assertEquals(
+                "https://api.dicebear.com/9.x/notionists/svg?seed=%E5%BC%A0%E4%B8%89",
+                dbUser.getAvatarUrl(),
+                "默认头像应使用 URL 编码后的昵称作为种子"
         );
 
         assertTrue(
@@ -116,9 +123,10 @@ public class UserAccountServiceTest {
     @Test
     public void registerShouldGenerateDefaultAccountWhenAccountIsMissing() {
         String password = "Passw0rd!";
+        String nickname = "自动账号用户";
 
         RegisterResultDTO registerResult =
-                userAccountService.register("   ", password, password);
+                userAccountService.register("   ", nickname, password, password);
         long userId = registerResult.getUserId();
         String expectedAccount = String.valueOf(Math.addExact(userId, 100_000L));
 
@@ -127,7 +135,8 @@ public class UserAccountServiceTest {
                 () -> assertEquals(expectedAccount, registerResult.getUserAccount()),
                 () -> assertNotNull(dbUser),
                 () -> assertEquals(expectedAccount, dbUser.getUserAccount()),
-                () -> assertEquals(expectedAccount, dbUser.getNickname())
+                // 即使登录账号是自动生成的，昵称也应保留用户提交的自定义值。
+                () -> assertEquals(nickname, dbUser.getNickname())
         );
 
         LoginResultDTO loginResult = userAccountService.login(expectedAccount, password);
@@ -140,10 +149,10 @@ public class UserAccountServiceTest {
         String password = "Passw0rd!";
 
         RegisterResultDTO firstRegistration =
-                userAccountService.register(account, password, password);
+                userAccountService.register(account, "测试昵称", password, password);
         BusinessException duplicateException = assertThrows(
                 BusinessException.class,
-                () -> userAccountService.register(account, password, password)
+                () -> userAccountService.register(account, "测试昵称", password, password)
         );
 
         assertTrue(firstRegistration.getUserId() > 0, "第一次注册应该成功");
@@ -164,27 +173,36 @@ public class UserAccountServiceTest {
     @Test
     public void registerShouldRejectInvalidInput() {
         String tooLongPassword = repeat('a', 73);
+        String tooLongNickname = repeat('a', 31);
 
         assertAll(
                 () -> assertBusinessException(
                         CommonErrorCodeEnum.PARAM_ERROR,
-                        () -> userAccountService.register(null, null, "Passw0rd!")
+                        () -> userAccountService.register(null, "测试昵称", null, "Passw0rd!")
+                ),
+                () -> assertBusinessException(
+                        UserErrorCodeEnum.NICKNAME_EMPTY,
+                        () -> userAccountService.register(null, "   ", "Passw0rd!", "Passw0rd!")
+                ),
+                () -> assertBusinessException(
+                        UserErrorCodeEnum.NICKNAME_TOO_LONG,
+                        () -> userAccountService.register(null, tooLongNickname, "Passw0rd!", "Passw0rd!")
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.ACCOUNT_FORMAT_INVALID,
-                        () -> userAccountService.register("001", "Passw0rd!", "Passw0rd!")
+                        () -> userAccountService.register("001", "测试昵称", "Passw0rd!", "Passw0rd!")
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.PASSWORD_TOO_SHORT,
-                        () -> userAccountService.register(newTestAccount(), "1234567", "1234567")
+                        () -> userAccountService.register(newTestAccount(), "测试昵称", "1234567", "1234567")
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.PASSWORD_TOO_LONG,
-                        () -> userAccountService.register(newTestAccount(), tooLongPassword, tooLongPassword)
+                        () -> userAccountService.register(newTestAccount(), "测试昵称", tooLongPassword, tooLongPassword)
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.PASSWORD_MISMATCH,
-                        () -> userAccountService.register(newTestAccount(), "Passw0rd!", "different")
+                        () -> userAccountService.register(newTestAccount(), "测试昵称", "Passw0rd!", "different")
                 )
         );
     }
@@ -193,7 +211,7 @@ public class UserAccountServiceTest {
     public void deleteUserShouldRequirePasswordAndConfirmationWord() {
         String account = newTestAccount();
         String password = "Passw0rd!";
-        long userId = userAccountService.register(account, password, password).getUserId();
+        long userId = userAccountService.register(account, "待注销用户", password, password).getUserId();
 
         // 确认词必须精确等于 DELETE
         BusinessException badConfirmation = assertThrows(
@@ -239,7 +257,7 @@ public class UserAccountServiceTest {
     public void deleteUserShouldSoftDeleteAfterDoubleConfirmationPasses() {
         String account = newTestAccount();
         String password = "Passw0rd!";
-        long userId = userAccountService.register(account, password, password).getUserId();
+        long userId = userAccountService.register(account, "待注销用户", password, password).getUserId();
 
         assertTrue(userAccountService.deleteUser(userId, password, "DELETE"));
 
