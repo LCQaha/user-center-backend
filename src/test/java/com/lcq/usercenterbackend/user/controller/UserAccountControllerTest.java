@@ -99,7 +99,8 @@ class UserAccountControllerTest {
     @Test
     void currentUserShouldQueryFreshDataByAuthenticatedPrincipal() {
         CurrentUserDTO currentUserDTO =
-                new CurrentUserDTO(42L, "测试用户", "/avatar.png", "user");
+                new CurrentUserDTO(
+                        42L, "testUser", "测试用户", "/avatar.png", "user");
         LoginUserPrincipal principal =
                 new LoginUserPrincipal(42L, UserRoleEnum.USER);
         when(userAccountService.getCurrentUser(42L)).thenReturn(currentUserDTO);
@@ -107,7 +108,7 @@ class UserAccountControllerTest {
         BaseResponse<CurrentUserVO> response = controller.currentUser(principal);
 
         CurrentUserVO currentUser = response.getData();
-        assertEquals("42", currentUser.getUserId());
+        assertEquals("testUser", currentUser.getUserAccount());
         assertEquals("测试用户", currentUser.getName());
         assertEquals("/avatar.png", currentUser.getAvatar());
         assertEquals("user", currentUser.getAccess());

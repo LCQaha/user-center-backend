@@ -115,7 +115,7 @@ public class UserAccountController {
                 requireLoginUser(loginUser).getUserId());
 
         CurrentUserVO currentUserVO = new CurrentUserVO(
-                String.valueOf(currentUser.getUserId()),
+                currentUser.getUserAccount(),
                 currentUser.getNickname(),
                 currentUser.getAvatarUrl(),
                 currentUser.getAccess()

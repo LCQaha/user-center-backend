@@ -1,13 +1,20 @@
 package com.lcq.usercenterbackend.service;
 
+import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.common.error.ErrorCode;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
+import com.lcq.usercenterbackend.user.dto.AccountProfileUpdateRequestDTO;
+import com.lcq.usercenterbackend.user.dto.AdminUserQueryDTO;
+import com.lcq.usercenterbackend.user.dto.ChangePasswordRequestDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
 import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
+import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
 import com.lcq.usercenterbackend.user.service.UserAccountService;
+import com.lcq.usercenterbackend.user.vo.AccountProfileVO;
+import com.lcq.usercenterbackend.user.vo.AdminUserVO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -276,6 +284,83 @@ public class UserAccountServiceTest {
         assertSame(
                 UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID,
                 loginAfterDelete.getErrorCode()
+        );
+    }
+
+    @Test
+    public void accountManagementFlowShouldPersistAndReturnFrontendContract() {
+        String originalPassword = "Passw0rd!";
+        String newPassword = "NewPassw0rd!";
+        String operatorAccount = newTestAccount();
+        String targetAccount = newTestAccount();
+        long operatorId = userAccountService.register(
+                operatorAccount, "超级管理员", originalPassword, originalPassword).getUserId();
+        long targetId = userAccountService.register(
+                targetAccount, "待管理用户", originalPassword, originalPassword).getUserId();
+
+        UserAccountDO operatorRole = new UserAccountDO();
+        operatorRole.setId(operatorId);
+        operatorRole.setRole(UserRoleEnum.SUPER_ADMIN.getCode());
+        assertTrue(userAccountService.updateById(operatorRole));
+
+        AccountProfileUpdateRequestDTO profileUpdate = new AccountProfileUpdateRequestDTO();
+        String updatedTargetAccount = newTestAccount();
+        profileUpdate.setUserAccount(updatedTargetAccount);
+        profileUpdate.setNickname("  新昵称  ");
+        profileUpdate.setGender(2);
+        profileUpdate.setAvatarUrl("https://example.com/avatar.png");
+        assertTrue(userAccountService.updateProfile(targetId, profileUpdate));
+
+        long phoneSuffix = Math.floorMod(System.nanoTime(), 10_000_000_000L);
+        String phone = "1" + String.format("%010d", phoneSuffix);
+        String email = "Managed." + UUID.randomUUID().toString().substring(0, 8)
+                + "@Example.test";
+        assertTrue(userAccountService.bindPhone(targetId, phone));
+        assertTrue(userAccountService.bindEmail(targetId, email));
+
+        AccountProfileVO profile = userAccountService.getAccountProfile(targetId);
+        assertAll(
+                () -> assertEquals(updatedTargetAccount, profile.getUserAccount()),
+                () -> assertEquals("新昵称", profile.getName()),
+                () -> assertEquals("https://example.com/avatar.png", profile.getAvatar()),
+                () -> assertEquals("user", profile.getAccess()),
+                () -> assertEquals(2, profile.getGender()),
+                () -> assertEquals(phone, profile.getPhone()),
+                () -> assertEquals(email.toLowerCase(), profile.getEmail()),
+                () -> assertNotNull(profile.getCreatedAt())
+        );
+
+        ChangePasswordRequestDTO passwordRequest = new ChangePasswordRequestDTO();
+        passwordRequest.setOldPassword(originalPassword);
+        passwordRequest.setNewPassword(newPassword);
+        passwordRequest.setConfirm(newPassword);
+        assertTrue(userAccountService.changePassword(targetId, passwordRequest));
+        assertEquals(targetId,
+                userAccountService.login(updatedTargetAccount, newPassword).getUserId());
+
+        assertTrue(userAccountService.unbindPhone(targetId));
+        assertTrue(userAccountService.unbindEmail(targetId));
+        AccountProfileVO unboundProfile = userAccountService.getAccountProfile(targetId);
+        assertNull(unboundProfile.getPhone());
+        assertNull(unboundProfile.getEmail());
+
+        AdminUserQueryDTO adminQuery = new AdminUserQueryDTO();
+        adminQuery.setUserid(updatedTargetAccount);
+        PageResult<AdminUserVO> adminPage =
+                userAccountService.listAdminUsers(operatorId, adminQuery);
+        assertAll(
+                () -> assertEquals(1L, adminPage.getTotal()),
+                () -> assertEquals(1, adminPage.getList().size()),
+                () -> assertEquals(updatedTargetAccount,
+                        adminPage.getList().get(0).getUserAccount()),
+                () -> assertEquals("user", adminPage.getList().get(0).getRole())
+        );
+
+        assertTrue(userAccountService.changeUserRole(
+                operatorId, updatedTargetAccount, "admin"));
+        assertEquals(
+                UserRoleEnum.ADMIN.getCode(),
+                userAccountService.getById(targetId).getRole()
         );
     }
 

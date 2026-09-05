@@ -133,6 +133,7 @@ public class UserAccountLoginServiceTest {
 
         assertAll(
                 () -> assertEquals(registeredUserId, currentUser.getUserId()),
+                () -> assertEquals(account, currentUser.getUserAccount()),
                 () -> assertEquals("新的昵称", currentUser.getNickname()),
                 () -> assertEquals("/new-avatar.png", currentUser.getAvatarUrl()),
                 () -> assertEquals("user", currentUser.getAccess())

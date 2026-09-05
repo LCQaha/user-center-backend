@@ -11,6 +11,7 @@ import lombok.Data;
 public class CurrentUserDTO {
 
     private Long userId;
+    private String userAccount;
     private String nickname;
     private String avatarUrl;
     private String access;

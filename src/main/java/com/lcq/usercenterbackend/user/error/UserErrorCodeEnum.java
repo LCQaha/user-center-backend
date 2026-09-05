@@ -29,9 +29,28 @@ public enum UserErrorCodeEnum implements ErrorCode {
     DELETE_CONFIRMATION_INVALID("A0301", "注销确认信息错误"),
     DELETE_PASSWORD_INVALID("A0310", "当前密码错误"),
 
+    PROFILE_UPDATE_EMPTY("A0401", "至少提供一项要修改的资料"),
+    GENDER_INVALID("A0402", "性别取值不正确"),
+    AVATAR_URL_INVALID("A0403", "头像地址必须是合法的 HTTP(S) URL"),
+    CURRENT_PASSWORD_INVALID("A0410", "当前密码错误"),
+    PHONE_FORMAT_INVALID("A0420", "手机号格式不正确"),
+    PHONE_ALREADY_BOUND("A0421", "该手机号已被其他账号绑定"),
+    EMAIL_FORMAT_INVALID("A0430", "邮箱格式不正确"),
+    EMAIL_ALREADY_BOUND("A0431", "该邮箱已被其他账号绑定"),
+    ADMIN_ROLE_INVALID("A0501", "只能授予或撤销管理员角色"),
+    ADMIN_TARGET_NOT_FOUND("A0502", "目标用户不存在"),
+    ADMIN_SUPER_ROLE_IMMUTABLE("A0503", "不能修改超级管理员的角色"),
+    ADMIN_SELF_ROLE_CHANGE_FORBIDDEN("A0504", "不能修改自己的角色"),
+    ADMIN_TARGET_UNAVAILABLE("A0505", "只能修改正常状态账号的角色"),
+    ADMIN_ROLE_UNCHANGED("A0506", "用户已经是目标角色"),
+
     USER_SAVE_FAILED("B0101", "用户保存失败"),
     LOGIN_TIME_UPDATE_FAILED("B0201", "登录信息更新失败"),
-    USER_DELETE_FAILED("B0301", "用户移除失败");
+    USER_DELETE_FAILED("B0301", "用户移除失败"),
+    PROFILE_UPDATE_FAILED("B0401", "用户资料更新失败"),
+    PASSWORD_CHANGE_FAILED("B0410", "密码修改失败"),
+    CONTACT_UPDATE_FAILED("B0420", "联系方式更新失败"),
+    ADMIN_ROLE_UPDATE_FAILED("B0501", "用户角色更新失败");
 
     private final String code;
     private final String message;

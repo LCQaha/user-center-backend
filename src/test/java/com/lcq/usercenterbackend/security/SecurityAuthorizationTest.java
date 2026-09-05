@@ -4,6 +4,8 @@ import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
 import com.lcq.usercenterbackend.config.SecurityConfig;
 import com.lcq.usercenterbackend.user.controller.UserAccountController;
+import com.lcq.usercenterbackend.user.controller.AccountSettingsController;
+import com.lcq.usercenterbackend.user.controller.AdminUserController;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
@@ -39,12 +41,15 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = {
         UserAccountController.class,
-        CsrfTokenController.class
+        CsrfTokenController.class,
+        AccountSettingsController.class,
+        AdminUserController.class
 })
 @Import({
         SecurityConfig.class,
@@ -94,11 +99,12 @@ class SecurityAuthorizationTest {
         MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
         assertNotNull(session);
         when(userAccountService.getCurrentUser(1L))
-                .thenReturn(new CurrentUserDTO(1L, "普通用户", null, "user"));
+                .thenReturn(new CurrentUserDTO(
+                        1L, "normalUser", "普通用户", null, "user"));
 
         mockMvc.perform(get("/api/currentUser").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.userid").value("1"))
+                .andExpect(jsonPath("$.data.userid").value("normalUser"))
                 .andExpect(jsonPath("$.data.access").value("user"));
     }
 
@@ -137,11 +143,11 @@ class SecurityAuthorizationTest {
     void currentUserShouldExposeFreshRole() throws Exception {
         when(userAccountService.getCurrentUser(2L))
                 .thenReturn(new CurrentUserDTO(
-                        2L, "用户2", "/avatar.png", "admin"));
+                        2L, "adminUser", "用户2", "/avatar.png", "admin"));
 
         mockMvc.perform(get("/api/currentUser").with(loginAs(2L, "admin")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.userid").value("2"))
+                .andExpect(jsonPath("$.data.userid").value("adminUser"))
                 .andExpect(jsonPath("$.data.access").value("admin"));
     }
 
@@ -209,6 +215,71 @@ class SecurityAuthorizationTest {
                 .andExpect(jsonPath("$.code").value("00000"));
 
         verify(userAccountService).deleteUser(1L, "Passw0rd!", "DELETE");
+    }
+
+    @Test
+    void profileUpdateShouldRequireCsrfToken() throws Exception {
+        mockMvc.perform(patch("/api/account/profile")
+                        .with(loginAs(1L, "user"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"新昵称\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0206"));
+
+        verify(userAccountService, never()).updateProfile(anyLong(), any());
+    }
+
+    @Test
+    void emailBindingShouldOnlyRequireEmailAndCsrfToken() throws Exception {
+        when(userAccountService.bindEmail(1L, "User@Example.com")).thenReturn(true);
+
+        mockMvc.perform(post("/api/account/email")
+                        .with(loginAs(1L, "user"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"User@Example.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"));
+
+        verify(userAccountService).bindEmail(1L, "User@Example.com");
+    }
+
+    @Test
+    void adminUserListShouldRejectOrdinaryUser() throws Exception {
+        mockMvc.perform(get("/api/admin/users").with(loginAs(1L, "user")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0205"));
+
+        verify(userAccountService, never()).listAdminUsers(anyLong(), any());
+    }
+
+    @Test
+    void adminUserListShouldAllowAdministrator() throws Exception {
+        when(userAccountService.listAdminUsers(anyLong(), any()))
+                .thenReturn(new PageResult<>(Collections.emptyList(), 0L));
+
+        mockMvc.perform(get("/api/admin/users").with(loginAs(2L, "admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"))
+                .andExpect(jsonPath("$.data.total").value(0));
+
+        verify(userAccountService).listAdminUsers(anyLong(), any());
+    }
+
+    @Test
+    void superAdministratorShouldChangeRoleWithCsrfToken() throws Exception {
+        when(userAccountService.changeUserRole(5L, "zhangsan", "admin"))
+                .thenReturn(true);
+
+        mockMvc.perform(post("/api/admin/users/zhangsan/role")
+                        .with(loginAs(5L, "super_admin"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"admin\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"));
+
+        verify(userAccountService).changeUserRole(5L, "zhangsan", "admin");
     }
 
     @Test

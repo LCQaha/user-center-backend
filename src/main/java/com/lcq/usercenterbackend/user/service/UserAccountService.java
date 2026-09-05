@@ -3,6 +3,9 @@ package com.lcq.usercenterbackend.user.service;
 import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
+import com.lcq.usercenterbackend.user.dto.AccountProfileUpdateRequestDTO;
+import com.lcq.usercenterbackend.user.dto.AdminUserQueryDTO;
+import com.lcq.usercenterbackend.user.dto.ChangePasswordRequestDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
 import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.dto.UserSearchRequestDTO;
@@ -10,6 +13,8 @@ import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import com.lcq.usercenterbackend.user.vo.PublicUserVO;
+import com.lcq.usercenterbackend.user.vo.AccountProfileVO;
+import com.lcq.usercenterbackend.user.vo.AdminUserVO;
 
 /**
 * @author Lenovo
@@ -110,4 +115,31 @@ public interface UserAccountService extends IService<UserAccountDO> {
      *         分页参数不合法时抛出，错误码见 {@link CommonErrorCodeEnum#PARAM_ERROR}
      */
     PageResult<PublicUserVO> searchUsers(UserSearchRequestDTO request);
+
+    /** 获取当前用户的账户设置资料。 */
+    AccountProfileVO getAccountProfile(long userId);
+
+    /** 更新当前用户的登录账号、昵称、性别或头像。 */
+    boolean updateProfile(long userId, AccountProfileUpdateRequestDTO request);
+
+    /** 校验当前密码后修改密码哈希。 */
+    boolean changePassword(long userId, ChangePasswordRequestDTO request);
+
+    /** 直接绑定或更换手机号，不执行短信验证码流程。 */
+    boolean bindPhone(long userId, String phone);
+
+    /** 解绑当前用户的手机号。 */
+    boolean unbindPhone(long userId);
+
+    /** 直接绑定或更换邮箱，不执行邮件验证码流程。 */
+    boolean bindEmail(long userId, String email);
+
+    /** 解绑当前用户的邮箱。 */
+    boolean unbindEmail(long userId);
+
+    /** 管理员分页查询用户；会重新读取数据库角色，防止使用过期 Session 权限。 */
+    PageResult<AdminUserVO> listAdminUsers(long operatorUserId, AdminUserQueryDTO query);
+
+    /** 超级管理员授予或撤销目标账号的管理员角色。 */
+    boolean changeUserRole(long operatorUserId, String targetAccount, String role);
 }

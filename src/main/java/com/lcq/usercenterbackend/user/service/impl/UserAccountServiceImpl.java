@@ -1,12 +1,16 @@
 package com.lcq.usercenterbackend.user.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
+import com.lcq.usercenterbackend.user.dto.AccountProfileUpdateRequestDTO;
+import com.lcq.usercenterbackend.user.dto.AdminUserQueryDTO;
+import com.lcq.usercenterbackend.user.dto.ChangePasswordRequestDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
 import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.dto.UserSearchRequestDTO;
@@ -16,6 +20,8 @@ import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.lcq.usercenterbackend.user.mapper.UserAccountMapper;
 import com.lcq.usercenterbackend.user.service.UserAccountService;
 import com.lcq.usercenterbackend.user.vo.PublicUserVO;
+import com.lcq.usercenterbackend.user.vo.AccountProfileVO;
+import com.lcq.usercenterbackend.user.vo.AdminUserVO;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.ibatis.exceptions.TooManyResultsException;
 import org.springframework.dao.DuplicateKeyException;
@@ -26,10 +32,16 @@ import org.springframework.util.StringUtils;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -67,6 +79,15 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private static final long DEFAULT_PAGE = 1L;
     private static final long DEFAULT_PAGE_SIZE = 10L;
     private static final long MAX_PAGE_SIZE = 20L;
+    private static final int MAX_AVATAR_URL_LENGTH = 2048;
+    private static final int MAX_EMAIL_LENGTH = 254;
+    private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
+    private static final Pattern EMAIL_PATTERN =
+            Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
+    private static final Set<Integer> VALID_GENDERS = Set.of(0, 1, 2);
+    private static final Set<Integer> VALID_STATUSES = Set.of(0, 1, 2);
+    private static final DateTimeFormatter RESPONSE_TIME_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public UserAccountServiceImpl(PasswordEncoder passwordEncoder) {
         this.passwordEncoder = passwordEncoder;
@@ -227,6 +248,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         String access = validateAndGetAccess(user);
         return new CurrentUserDTO(
                 user.getId(),
+                user.getUserAccount(),
                 user.getNickname(),
                 user.getAvatarUrl(),
                 access
@@ -330,6 +352,398 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
                         user.getUserAccount(), user.getNickname(), user.getAvatarUrl()))
                 .collect(Collectors.toList());
         return new PageResult<>(voList, result.getTotal());
+    }
+
+    @Override
+    public AccountProfileVO getAccountProfile(long userId) {
+        UserAccountDO user = getActiveUser(userId);
+        return new AccountProfileVO(
+                user.getUserAccount(),
+                user.getNickname(),
+                user.getAvatarUrl(),
+                validateAndGetAccess(user),
+                user.getGender(),
+                user.getStatus(),
+                user.getPhone(),
+                user.getEmail(),
+                formatTime(user.getCreatedAt()),
+                formatTime(user.getLastLoginAt())
+        );
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean updateProfile(long userId, AccountProfileUpdateRequestDTO request) {
+        if (request == null || (request.getUserAccount() == null
+                && request.getNickname() == null
+                && request.getGender() == null
+                && request.getAvatarUrl() == null)) {
+            throw new BusinessException(UserErrorCodeEnum.PROFILE_UPDATE_EMPTY);
+        }
+        UserAccountDO currentUser = getActiveUser(userId);
+
+        UserAccountDO update = new UserAccountDO();
+        update.setId(userId);
+        boolean changed = false;
+
+        if (request.getUserAccount() != null) {
+            String account = request.getUserAccount().trim();
+            if (!Objects.equals(account, currentUser.getUserAccount())) {
+                if (!CUSTOM_ACCOUNT_PATTERN.matcher(account).matches()) {
+                    throw new BusinessException(UserErrorCodeEnum.ACCOUNT_FORMAT_INVALID);
+                }
+                LambdaQueryWrapper<UserAccountDO> accountQuery = new LambdaQueryWrapper<>();
+                accountQuery.eq(UserAccountDO::getUserAccount, account)
+                        .ne(UserAccountDO::getId, userId);
+                if (count(accountQuery) > 0) {
+                    throw new BusinessException(UserErrorCodeEnum.ACCOUNT_ALREADY_EXISTS);
+                }
+                update.setUserAccount(account);
+                changed = true;
+            }
+        }
+
+        if (request.getNickname() != null) {
+            String nickname = request.getNickname().trim();
+            if (!StringUtils.hasText(nickname)) {
+                throw new BusinessException(UserErrorCodeEnum.NICKNAME_EMPTY);
+            }
+            if (nickname.length() > MAX_NICKNAME_LENGTH) {
+                throw new BusinessException(UserErrorCodeEnum.NICKNAME_TOO_LONG);
+            }
+            if (!Objects.equals(nickname, currentUser.getNickname())) {
+                update.setNickname(nickname);
+                changed = true;
+            }
+        }
+
+        if (request.getGender() != null) {
+            if (!VALID_GENDERS.contains(request.getGender())) {
+                throw new BusinessException(UserErrorCodeEnum.GENDER_INVALID);
+            }
+            if (!Objects.equals(request.getGender(), currentUser.getGender())) {
+                update.setGender(request.getGender());
+                changed = true;
+            }
+        }
+
+        if (request.getAvatarUrl() != null) {
+            String avatarUrl = request.getAvatarUrl().trim();
+            if (!isValidHttpUrl(avatarUrl)) {
+                throw new BusinessException(UserErrorCodeEnum.AVATAR_URL_INVALID);
+            }
+            if (!Objects.equals(avatarUrl, currentUser.getAvatarUrl())) {
+                update.setAvatarUrl(avatarUrl);
+                changed = true;
+            }
+        }
+
+        if (!changed) {
+            return true;
+        }
+        try {
+            if (!updateById(update)) {
+                throw new BusinessException(UserErrorCodeEnum.PROFILE_UPDATE_FAILED);
+            }
+        } catch (DuplicateKeyException exception) {
+            // 并发修改时仍由数据库唯一索引保证账号唯一。
+            throw new BusinessException(UserErrorCodeEnum.ACCOUNT_ALREADY_EXISTS);
+        }
+        return true;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean changePassword(long userId, ChangePasswordRequestDTO request) {
+        if (request == null
+                || !StringUtils.hasText(request.getOldPassword())
+                || !StringUtils.hasText(request.getNewPassword())
+                || !StringUtils.hasText(request.getConfirm())) {
+            throw new BusinessException(
+                    CommonErrorCodeEnum.PARAM_ERROR,
+                    "当前密码、新密码和确认密码不能为空"
+            );
+        }
+
+        UserAccountDO user = getActiveUser(userId);
+        if (!StringUtils.hasText(user.getPasswordHash())
+                || !passwordEncoder.matches(request.getOldPassword(), user.getPasswordHash())) {
+            throw new BusinessException(UserErrorCodeEnum.CURRENT_PASSWORD_INVALID);
+        }
+        validateNewPassword(request.getNewPassword(), request.getConfirm());
+
+        UserAccountDO update = new UserAccountDO();
+        update.setId(userId);
+        update.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        if (!updateById(update)) {
+            throw new BusinessException(UserErrorCodeEnum.PASSWORD_CHANGE_FAILED);
+        }
+        return true;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean bindPhone(long userId, String phone) {
+        UserAccountDO user = getActiveUser(userId);
+        String normalizedPhone = phone == null ? null : phone.trim();
+        if (!StringUtils.hasText(normalizedPhone)
+                || !PHONE_PATTERN.matcher(normalizedPhone).matches()) {
+            throw new BusinessException(UserErrorCodeEnum.PHONE_FORMAT_INVALID);
+        }
+        if (!normalizedPhone.equals(user.getPhone())
+                && contactExists(UserAccountDO::getPhone, normalizedPhone, userId)) {
+            throw new BusinessException(UserErrorCodeEnum.PHONE_ALREADY_BOUND);
+        }
+
+        UserAccountDO update = new UserAccountDO();
+        update.setId(userId);
+        update.setPhone(normalizedPhone);
+        try {
+            if (!updateById(update)) {
+                throw new BusinessException(UserErrorCodeEnum.CONTACT_UPDATE_FAILED);
+            }
+        } catch (DuplicateKeyException exception) {
+            throw new BusinessException(UserErrorCodeEnum.PHONE_ALREADY_BOUND);
+        }
+        return true;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean unbindPhone(long userId) {
+        getActiveUser(userId);
+        LambdaUpdateWrapper<UserAccountDO> update = new LambdaUpdateWrapper<>();
+        update.eq(UserAccountDO::getId, userId).set(UserAccountDO::getPhone, null);
+        if (!update(update)) {
+            throw new BusinessException(UserErrorCodeEnum.CONTACT_UPDATE_FAILED);
+        }
+        return true;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean bindEmail(long userId, String email) {
+        UserAccountDO user = getActiveUser(userId);
+        String normalizedEmail = email == null
+                ? null : email.trim().toLowerCase(Locale.ROOT);
+        if (!StringUtils.hasText(normalizedEmail)
+                || normalizedEmail.length() > MAX_EMAIL_LENGTH
+                || !EMAIL_PATTERN.matcher(normalizedEmail).matches()) {
+            throw new BusinessException(UserErrorCodeEnum.EMAIL_FORMAT_INVALID);
+        }
+        if (!normalizedEmail.equals(user.getEmail())
+                && contactExists(UserAccountDO::getEmail, normalizedEmail, userId)) {
+            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
+        }
+
+        UserAccountDO update = new UserAccountDO();
+        update.setId(userId);
+        update.setEmail(normalizedEmail);
+        try {
+            if (!updateById(update)) {
+                throw new BusinessException(UserErrorCodeEnum.CONTACT_UPDATE_FAILED);
+            }
+        } catch (DuplicateKeyException exception) {
+            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
+        }
+        return true;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean unbindEmail(long userId) {
+        getActiveUser(userId);
+        LambdaUpdateWrapper<UserAccountDO> update = new LambdaUpdateWrapper<>();
+        update.eq(UserAccountDO::getId, userId).set(UserAccountDO::getEmail, null);
+        if (!update(update)) {
+            throw new BusinessException(UserErrorCodeEnum.CONTACT_UPDATE_FAILED);
+        }
+        return true;
+    }
+
+    @Override
+    public PageResult<AdminUserVO> listAdminUsers(
+            long operatorUserId, AdminUserQueryDTO query) {
+        requireAdmin(operatorUserId, false);
+        AdminUserQueryDTO safeQuery = query == null ? new AdminUserQueryDTO() : query;
+        long current = safeQuery.getCurrent() == null || safeQuery.getCurrent() < 1L
+                ? DEFAULT_PAGE : safeQuery.getCurrent();
+        long pageSize = safeQuery.getPageSize() == null || safeQuery.getPageSize() < 1L
+                ? DEFAULT_PAGE_SIZE : safeQuery.getPageSize();
+        if (pageSize > MAX_PAGE_SIZE) {
+            throw new BusinessException(
+                    CommonErrorCodeEnum.PARAM_ERROR,
+                    "pageSize 不能超过 20"
+            );
+        }
+
+        String account = StringUtils.hasText(safeQuery.getUserid())
+                ? safeQuery.getUserid().trim() : null;
+        String nickname = StringUtils.hasText(safeQuery.getNickname())
+                ? safeQuery.getNickname().trim() : null;
+        UserRoleEnum role = null;
+        if (StringUtils.hasText(safeQuery.getRole())) {
+            role = UserRoleEnum.fromAccess(safeQuery.getRole().trim())
+                    .orElseThrow(() ->
+                            new BusinessException(UserErrorCodeEnum.ADMIN_ROLE_INVALID));
+        }
+        if (safeQuery.getStatus() != null
+                && !VALID_STATUSES.contains(safeQuery.getStatus())) {
+            throw new BusinessException(
+                    CommonErrorCodeEnum.PARAM_ERROR,
+                    "账号状态取值不正确"
+            );
+        }
+
+        Page<UserAccountDO> page = new Page<>(current, pageSize);
+        LambdaQueryWrapper<UserAccountDO> wrapper = new LambdaQueryWrapper<>();
+        wrapper.select(
+                        UserAccountDO::getUserAccount,
+                        UserAccountDO::getNickname,
+                        UserAccountDO::getAvatarUrl,
+                        UserAccountDO::getGender,
+                        UserAccountDO::getRole,
+                        UserAccountDO::getStatus,
+                        UserAccountDO::getCreatedAt,
+                        UserAccountDO::getLastLoginAt)
+                .eq(account != null, UserAccountDO::getUserAccount, account)
+                .like(nickname != null, UserAccountDO::getNickname, nickname)
+                .eq(role != null, UserAccountDO::getRole,
+                        role == null ? null : role.getCode())
+                .eq(safeQuery.getStatus() != null,
+                        UserAccountDO::getStatus, safeQuery.getStatus())
+                .orderByDesc(UserAccountDO::getId);
+
+        Page<UserAccountDO> result = page(page, wrapper);
+        List<AdminUserVO> users = result.getRecords().stream()
+                .map(this::toAdminUserVO)
+                .collect(Collectors.toList());
+        return new PageResult<>(users, result.getTotal());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean changeUserRole(
+            long operatorUserId, String targetAccount, String roleAccess) {
+        requireAdmin(operatorUserId, true);
+        if (!StringUtils.hasText(targetAccount)) {
+            throw new BusinessException(UserErrorCodeEnum.ADMIN_TARGET_NOT_FOUND);
+        }
+
+        UserRoleEnum nextRole = UserRoleEnum.fromAccess(
+                        roleAccess == null ? null : roleAccess.trim())
+                .filter(role -> role == UserRoleEnum.USER || role == UserRoleEnum.ADMIN)
+                .orElseThrow(() ->
+                        new BusinessException(UserErrorCodeEnum.ADMIN_ROLE_INVALID));
+
+        LambdaQueryWrapper<UserAccountDO> targetQuery = new LambdaQueryWrapper<>();
+        targetQuery.eq(UserAccountDO::getUserAccount, targetAccount.trim());
+        UserAccountDO target = getOne(targetQuery);
+        if (target == null) {
+            throw new BusinessException(UserErrorCodeEnum.ADMIN_TARGET_NOT_FOUND);
+        }
+        if (target.getId().equals(operatorUserId)) {
+            throw new BusinessException(UserErrorCodeEnum.ADMIN_SELF_ROLE_CHANGE_FORBIDDEN);
+        }
+        if (Integer.valueOf(UserRoleEnum.SUPER_ADMIN.getCode()).equals(target.getRole())) {
+            throw new BusinessException(UserErrorCodeEnum.ADMIN_SUPER_ROLE_IMMUTABLE);
+        }
+        if (!Integer.valueOf(NORMAL_STATUS).equals(target.getStatus())) {
+            throw new BusinessException(UserErrorCodeEnum.ADMIN_TARGET_UNAVAILABLE);
+        }
+        if (Integer.valueOf(nextRole.getCode()).equals(target.getRole())) {
+            throw new BusinessException(UserErrorCodeEnum.ADMIN_ROLE_UNCHANGED);
+        }
+
+        UserAccountDO update = new UserAccountDO();
+        update.setId(target.getId());
+        update.setRole(nextRole.getCode());
+        if (!updateById(update)) {
+            throw new BusinessException(UserErrorCodeEnum.ADMIN_ROLE_UPDATE_FAILED);
+        }
+        return true;
+    }
+
+    private UserAccountDO getActiveUser(long userId) {
+        UserAccountDO user = getById(userId);
+        if (user == null) {
+            throw new BusinessException(UserErrorCodeEnum.NOT_LOGGED_IN);
+        }
+        validateAccountStatus(user);
+        return user;
+    }
+
+    private UserRoleEnum requireAdmin(long userId, boolean superAdminRequired) {
+        UserAccountDO operator = getActiveUser(userId);
+        UserRoleEnum role = UserRoleEnum.fromCode(operator.getRole())
+                .orElseThrow(() ->
+                        new BusinessException(UserErrorCodeEnum.ACCESS_DENIED));
+        if (superAdminRequired && role != UserRoleEnum.SUPER_ADMIN) {
+            throw new BusinessException(UserErrorCodeEnum.ACCESS_DENIED);
+        }
+        if (!superAdminRequired
+                && role != UserRoleEnum.ADMIN
+                && role != UserRoleEnum.SUPER_ADMIN) {
+            throw new BusinessException(UserErrorCodeEnum.ACCESS_DENIED);
+        }
+        return role;
+    }
+
+    private <T> boolean contactExists(
+            com.baomidou.mybatisplus.core.toolkit.support.SFunction<UserAccountDO, T> column,
+            T value,
+            long currentUserId) {
+        LambdaQueryWrapper<UserAccountDO> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(column, value).ne(UserAccountDO::getId, currentUserId);
+        return count(wrapper) > 0;
+    }
+
+    private void validateNewPassword(String password, String confirmation) {
+        if (password.length() < MIN_PASSWORD_LENGTH) {
+            throw new BusinessException(UserErrorCodeEnum.PASSWORD_TOO_SHORT);
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length
+                > MAX_BCRYPT_PASSWORD_BYTES) {
+            throw new BusinessException(UserErrorCodeEnum.PASSWORD_TOO_LONG);
+        }
+        if (!password.equals(confirmation)) {
+            throw new BusinessException(UserErrorCodeEnum.PASSWORD_MISMATCH);
+        }
+    }
+
+    private boolean isValidHttpUrl(String value) {
+        if (!StringUtils.hasText(value) || value.length() > MAX_AVATAR_URL_LENGTH) {
+            return false;
+        }
+        try {
+            URI uri = new URI(value);
+            String scheme = uri.getScheme();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && StringUtils.hasText(uri.getHost());
+        } catch (URISyntaxException exception) {
+            return false;
+        }
+    }
+
+    private AdminUserVO toAdminUserVO(UserAccountDO user) {
+        String role = UserRoleEnum.fromCode(user.getRole())
+                .map(UserRoleEnum::getAccess)
+                .orElseThrow(() ->
+                        new BusinessException(UserErrorCodeEnum.ACCOUNT_UNAVAILABLE));
+        return new AdminUserVO(
+                user.getUserAccount(),
+                user.getNickname(),
+                user.getAvatarUrl(),
+                user.getGender(),
+                role,
+                user.getStatus(),
+                formatTime(user.getCreatedAt()),
+                formatTime(user.getLastLoginAt())
+        );
+    }
+
+    private String formatTime(LocalDateTime value) {
+        return value == null ? null : RESPONSE_TIME_FORMATTER.format(value);
     }
 
     private void validateAccountStatus(UserAccountDO user) {

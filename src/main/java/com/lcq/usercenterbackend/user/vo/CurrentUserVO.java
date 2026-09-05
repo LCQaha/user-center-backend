@@ -15,7 +15,7 @@ import lombok.NoArgsConstructor;
 public class CurrentUserVO {
 
     @JsonProperty("userid")
-    private String userId;
+    private String userAccount;
 
     private String name;
     private String avatar;
