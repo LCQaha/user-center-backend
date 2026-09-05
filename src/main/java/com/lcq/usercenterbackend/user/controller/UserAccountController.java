@@ -28,7 +28,6 @@ import javax.validation.Valid;
 import java.util.Collections;
 
 @RestController
-@RequestMapping("/api")
 public class UserAccountController {
 
     private static final String LOGIN_TYPE_ACCOUNT = "account";

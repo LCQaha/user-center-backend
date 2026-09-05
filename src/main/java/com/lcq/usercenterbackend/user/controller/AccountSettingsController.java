@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 当前登录用户的资料、安全与联系方式设置。 */
 @RestController
-@RequestMapping("/api/account")
+@RequestMapping("/account")
 public class AccountSettingsController {
 
     private final UserAccountService userAccountService;

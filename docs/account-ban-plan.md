@@ -103,7 +103,7 @@ com.lcq.usercenterbackend.user
 
 - `BanNoticeVO` 只包含允许普通用户看到的信息。
 - `AdminBanRecordVO` 可以额外包含管理员、内部备注及解除信息。
-- 管理员接口放在 `controller/admin`，并由权限框架保护 `/api/admin/**`。
+- 管理员接口放在 `controller/admin`，并由权限框架保护 `/admin/**`。
 
 ## DO 范例
 
@@ -186,7 +186,7 @@ public class BanNoticeVO {
 
 ```java
 @RestController
-@RequestMapping("/api/admin/users")
+@RequestMapping("/admin/users")
 public class AdminUserBanController {
 
     private final UserBanService userBanService;

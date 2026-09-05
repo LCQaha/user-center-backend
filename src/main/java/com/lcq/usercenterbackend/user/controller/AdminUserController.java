@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 管理员用户查询与超级管理员角色维护。 */
 @RestController
-@RequestMapping("/api/admin/users")
+@RequestMapping("/admin/users")
 public class AdminUserController {
 
     private final UserAccountService userAccountService;

@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 为浏览器或其他 Session 客户端初始化 CSRF Token。 */
 @RestController
-@RequestMapping("/api/auth")
+@RequestMapping("/auth")
 public class CsrfTokenController {
 
     @GetMapping("/csrf")

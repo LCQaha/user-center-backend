@@ -15,9 +15,9 @@ import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 public class SecurityConfig {
 
     private static final String[] PUBLIC_API = {
-            "/api/login/account",
-            "/api/register",
-            "/api/auth/csrf"
+            "/login/account",
+            "/register",
+            "/auth/csrf"
     };
 
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
@@ -49,10 +49,10 @@ public class SecurityConfig {
                 .authorizeRequests(authorize -> authorize
                         .antMatchers(PUBLIC_API).permitAll()
                         // 超级管理员拥有普通管理员接口的访问权。
-                        .antMatchers("/api/admin/**")
+                        .antMatchers("/admin/**")
                         .hasAnyRole("ADMIN", "SUPER_ADMIN")
-                        .antMatchers("/api/**").authenticated()
-                        .anyRequest().permitAll())
+                        // 后端不再依赖 /api 命名空间；除公开端点外默认都要求登录。
+                        .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))

@@ -72,7 +72,7 @@ class SecurityAuthorizationTest {
 
     @Test
     void loginShouldRequireCsrfTokenEvenThoughItDoesNotRequireAuthentication() throws Exception {
-        mockMvc.perform(post("/api/login/account")
+        mockMvc.perform(post("/login/account")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"normalUser\",\"password\":\"Passw0rd!\"}"))
                 .andExpect(status().isForbidden())
@@ -86,7 +86,7 @@ class SecurityAuthorizationTest {
         when(userAccountService.login("normalUser", "Passw0rd!"))
                 .thenReturn(new LoginResultDTO(1L, "user"));
 
-        MvcResult loginResult = mockMvc.perform(post("/api/login/account")
+        MvcResult loginResult = mockMvc.perform(post("/login/account")
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"normalUser\",\"password\":\"Passw0rd!\"}"))
@@ -102,7 +102,7 @@ class SecurityAuthorizationTest {
                 .thenReturn(new CurrentUserDTO(
                         1L, "normalUser", "普通用户", null, "user"));
 
-        mockMvc.perform(get("/api/currentUser").session(session))
+        mockMvc.perform(get("/currentUser").session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.userid").value("normalUser"))
                 .andExpect(jsonPath("$.data.access").value("user"));
@@ -113,7 +113,7 @@ class SecurityAuthorizationTest {
         when(userAccountService.login("disabledUser", "Passw0rd!"))
                 .thenThrow(new BusinessException(UserErrorCodeEnum.ACCOUNT_DISABLED));
 
-        mockMvc.perform(post("/api/login/account")
+        mockMvc.perform(post("/login/account")
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"disabledUser\",\"password\":\"Passw0rd!\"}"))
@@ -124,7 +124,7 @@ class SecurityAuthorizationTest {
 
     @Test
     void protectedApiShouldRejectAnonymousRequest() throws Exception {
-        mockMvc.perform(get("/api/currentUser"))
+        mockMvc.perform(get("/currentUser"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("A0201"));
     }
@@ -134,9 +134,15 @@ class SecurityAuthorizationTest {
         when(userAccountService.searchUsers(any()))
                 .thenReturn(new PageResult<>(Collections.emptyList(), 0L));
 
-        mockMvc.perform(get("/api/users/search").with(loginAs(1L, "user")))
+        mockMvc.perform(get("/users/search").with(loginAs(1L, "user")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("00000"));
+    }
+
+    @Test
+    void legacyApiPrefixShouldNotBeMappedByBackend() throws Exception {
+        mockMvc.perform(get("/api/currentUser").with(loginAs(1L, "user")))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -145,7 +151,7 @@ class SecurityAuthorizationTest {
                 .thenReturn(new CurrentUserDTO(
                         2L, "adminUser", "用户2", "/avatar.png", "admin"));
 
-        mockMvc.perform(get("/api/currentUser").with(loginAs(2L, "admin")))
+        mockMvc.perform(get("/currentUser").with(loginAs(2L, "admin")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.userid").value("adminUser"))
                 .andExpect(jsonPath("$.data.access").value("admin"));
@@ -153,21 +159,21 @@ class SecurityAuthorizationTest {
 
     @Test
     void adminApiShouldRejectOrdinaryUser() throws Exception {
-        mockMvc.perform(get("/api/admin/test").with(loginAs(1L, "user")))
+        mockMvc.perform(get("/admin/test").with(loginAs(1L, "user")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("A0205"));
     }
 
     @Test
     void adminApiShouldAllowAdministrator() throws Exception {
-        mockMvc.perform(get("/api/admin/test").with(loginAs(2L, "admin")))
+        mockMvc.perform(get("/admin/test").with(loginAs(2L, "admin")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("00000"));
     }
 
     @Test
     void adminApiShouldAllowSuperAdministrator() throws Exception {
-        mockMvc.perform(get("/api/admin/test").with(loginAs(5L, "super_admin")))
+        mockMvc.perform(get("/admin/test").with(loginAs(5L, "super_admin")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("00000"));
     }
@@ -177,14 +183,14 @@ class SecurityAuthorizationTest {
         when(userAccountService.getCurrentUser(3L))
                 .thenThrow(new BusinessException(UserErrorCodeEnum.ACCOUNT_DISABLED));
 
-        mockMvc.perform(get("/api/currentUser").with(loginAs(3L, "user")))
+        mockMvc.perform(get("/currentUser").with(loginAs(3L, "user")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("A0202"));
     }
 
     @Test
     void csrfEndpointShouldIssueSessionBackedToken() throws Exception {
-        mockMvc.perform(get("/api/auth/csrf"))
+        mockMvc.perform(get("/auth/csrf"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.headerName").value("X-CSRF-TOKEN"))
                 .andExpect(jsonPath("$.data.token").isNotEmpty());
@@ -192,7 +198,7 @@ class SecurityAuthorizationTest {
 
     @Test
     void authenticatedWriteShouldRequireCsrfToken() throws Exception {
-        mockMvc.perform(delete("/api/account")
+        mockMvc.perform(delete("/account")
                         .with(loginAs(1L, "user"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"password\":\"Passw0rd!\",\"confirmation\":\"DELETE\"}"))
@@ -206,7 +212,7 @@ class SecurityAuthorizationTest {
     void authenticatedWriteShouldPassWithCsrfToken() throws Exception {
         when(userAccountService.deleteUser(1L, "Passw0rd!", "DELETE")).thenReturn(true);
 
-        mockMvc.perform(delete("/api/account")
+        mockMvc.perform(delete("/account")
                         .with(loginAs(1L, "user"))
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -219,7 +225,7 @@ class SecurityAuthorizationTest {
 
     @Test
     void profileUpdateShouldRequireCsrfToken() throws Exception {
-        mockMvc.perform(patch("/api/account/profile")
+        mockMvc.perform(patch("/account/profile")
                         .with(loginAs(1L, "user"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nickname\":\"新昵称\"}"))
@@ -233,7 +239,7 @@ class SecurityAuthorizationTest {
     void emailBindingShouldOnlyRequireEmailAndCsrfToken() throws Exception {
         when(userAccountService.bindEmail(1L, "User@Example.com")).thenReturn(true);
 
-        mockMvc.perform(post("/api/account/email")
+        mockMvc.perform(post("/account/email")
                         .with(loginAs(1L, "user"))
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -246,7 +252,7 @@ class SecurityAuthorizationTest {
 
     @Test
     void adminUserListShouldRejectOrdinaryUser() throws Exception {
-        mockMvc.perform(get("/api/admin/users").with(loginAs(1L, "user")))
+        mockMvc.perform(get("/admin/users").with(loginAs(1L, "user")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("A0205"));
 
@@ -258,7 +264,7 @@ class SecurityAuthorizationTest {
         when(userAccountService.listAdminUsers(anyLong(), any()))
                 .thenReturn(new PageResult<>(Collections.emptyList(), 0L));
 
-        mockMvc.perform(get("/api/admin/users").with(loginAs(2L, "admin")))
+        mockMvc.perform(get("/admin/users").with(loginAs(2L, "admin")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("00000"))
                 .andExpect(jsonPath("$.data.total").value(0));
@@ -271,7 +277,7 @@ class SecurityAuthorizationTest {
         when(userAccountService.changeUserRole(5L, "zhangsan", "admin"))
                 .thenReturn(true);
 
-        mockMvc.perform(post("/api/admin/users/zhangsan/role")
+        mockMvc.perform(post("/admin/users/zhangsan/role")
                         .with(loginAs(5L, "super_admin"))
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -284,7 +290,7 @@ class SecurityAuthorizationTest {
 
     @Test
     void deleteAccountShouldRejectWhenRequestBodyIsMissing() throws Exception {
-        mockMvc.perform(delete("/api/account")
+        mockMvc.perform(delete("/account")
                         .with(loginAs(1L, "user"))
                         .with(csrf()))
                 .andExpect(status().isOk())
@@ -307,7 +313,7 @@ class SecurityAuthorizationTest {
     }
 
     @RestController
-    @RequestMapping("/api/admin")
+    @RequestMapping("/admin")
     static class AdminTestController {
 
         @GetMapping("/test")
