@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lcq.usercenterbackend.user.mapper.UserBanRecordMapper">
+
+    <resultMap id="BaseResultMap"
+               type="com.lcq.usercenterbackend.user.model.do_.UserBanRecordDO">
+        <id property="id" column="id" jdbcType="BIGINT"/>
+        <result property="userId" column="user_id" jdbcType="BIGINT"/>
+        <result property="reason" column="reason" jdbcType="VARCHAR"/>
+        <result property="internalRemark" column="internal_remark" jdbcType="VARCHAR"/>
+        <result property="startAt" column="start_at" jdbcType="TIMESTAMP"/>
+        <result property="endAt" column="end_at" jdbcType="TIMESTAMP"/>
+        <result property="recordStatus" column="record_status" jdbcType="TINYINT"/>
+        <result property="operatorId" column="operator_id" jdbcType="BIGINT"/>
+        <result property="revokedBy" column="revoked_by" jdbcType="BIGINT"/>
+        <result property="revokedReason" column="revoked_reason" jdbcType="VARCHAR"/>
+        <result property="revokedAt" column="revoked_at" jdbcType="TIMESTAMP"/>
+        <result property="createdAt" column="created_at" jdbcType="TIMESTAMP"/>
+        <result property="updatedAt" column="updated_at" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, user_id, reason, internal_remark, start_at, end_at,
+        record_status, operator_id, revoked_by, revoked_reason,
+        revoked_at, created_at, updated_at
+    </sql>
+
+    <select id="selectLatestActiveByUserId" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM user_ban_record
+        WHERE user_id = #{userId}
+          AND record_status = #{activeStatus}
+        ORDER BY start_at DESC, id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectHistoryByUserId" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM user_ban_record
+        WHERE user_id = #{userId}
+        ORDER BY start_at DESC, id DESC
+    </select>
+
+    <update id="revokeActiveRecord">
+        UPDATE user_ban_record
+        SET record_status = #{revokedStatus},
+            revoked_by = #{operatorId},
+            revoked_reason = #{reason},
+            revoked_at = #{revokedAt}
+        WHERE id = #{recordId}
+          AND record_status = #{activeStatus}
+    </update>
+
+    <update id="expireActiveRecord">
+        UPDATE user_ban_record
+        SET record_status = #{expiredStatus}
+        WHERE id = #{recordId}
+          AND record_status = #{activeStatus}
+    </update>
+
+</mapper>

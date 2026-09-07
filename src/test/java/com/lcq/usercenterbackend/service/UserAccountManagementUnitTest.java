@@ -10,12 +10,15 @@ import com.lcq.usercenterbackend.user.dto.AccountProfileUpdateRequestDTO;
 import com.lcq.usercenterbackend.user.dto.AdminUserQueryDTO;
 import com.lcq.usercenterbackend.user.dto.ChangePasswordRequestDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
+import com.lcq.usercenterbackend.user.exception.AccountBannedException;
 import com.lcq.usercenterbackend.user.mapper.UserAccountMapper;
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
 import com.lcq.usercenterbackend.user.service.impl.UserAccountServiceImpl;
+import com.lcq.usercenterbackend.user.service.UserBanService;
 import com.lcq.usercenterbackend.user.vo.AccountProfileVO;
 import com.lcq.usercenterbackend.user.vo.AdminUserVO;
+import com.lcq.usercenterbackend.user.vo.BanNoticeVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -42,6 +45,7 @@ class UserAccountManagementUnitTest {
 
     private UserAccountMapper mapper;
     private PasswordEncoder passwordEncoder;
+    private UserBanService userBanService;
     private UserAccountServiceImpl service;
 
     @BeforeEach
@@ -54,7 +58,9 @@ class UserAccountManagementUnitTest {
         }
         mapper = mock(UserAccountMapper.class);
         passwordEncoder = mock(PasswordEncoder.class);
-        service = new UserAccountServiceImpl(passwordEncoder);
+        userBanService = mock(UserBanService.class);
+        service = new UserAccountServiceImpl(
+                passwordEncoder, userBanService);
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
     }
 
@@ -73,6 +79,38 @@ class UserAccountManagementUnitTest {
         assertEquals("user", profile.getAccess());
         assertEquals("13812345678", profile.getPhone());
         assertEquals("2026-09-04 10:20:30", profile.getCreatedAt());
+    }
+
+    @Test
+    void disabledAccountShouldExposePublicBanNotice() {
+        UserAccountDO disabled = normalUser(42L, "zhangsan", UserRoleEnum.USER);
+        disabled.setStatus(1);
+        BanNoticeVO notice = new BanNoticeVO(
+                "发布违规内容",
+                LocalDateTime.now().minusDays(1),
+                LocalDateTime.now().plusDays(6),
+                false
+        );
+        when(mapper.selectById(42L)).thenReturn(disabled);
+        when(userBanService.resolveActiveBan(42L)).thenReturn(notice);
+
+        AccountBannedException exception = assertThrows(
+                AccountBannedException.class,
+                () -> service.getCurrentUser(42L)
+        );
+
+        assertSame(notice, exception.getBanNotice());
+    }
+
+    @Test
+    void expiredBanShouldAllowUserAfterServiceRestoresStatus() {
+        UserAccountDO disabled = normalUser(42L, "zhangsan", UserRoleEnum.USER);
+        disabled.setStatus(1);
+        UserAccountDO restored = normalUser(42L, "zhangsan", UserRoleEnum.USER);
+        when(mapper.selectById(42L)).thenReturn(disabled, restored);
+        when(userBanService.resolveActiveBan(42L)).thenReturn(null);
+
+        assertEquals("zhangsan", service.getCurrentUser(42L).getUserAccount());
     }
 
     @Test

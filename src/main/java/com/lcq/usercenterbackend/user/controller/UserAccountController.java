@@ -4,6 +4,7 @@ import com.lcq.usercenterbackend.common.BaseResponse;
 import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
 import com.lcq.usercenterbackend.security.LoginUserPrincipal;
+import com.lcq.usercenterbackend.security.UserSessionService;
 import com.lcq.usercenterbackend.user.dto.*;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
@@ -34,11 +35,14 @@ public class UserAccountController {
 
     private final UserAccountService userAccountService;
     private final CsrfTokenRepository csrfTokenRepository;
+    private final UserSessionService userSessionService;
 
     public UserAccountController(UserAccountService userAccountService,
-                                 CsrfTokenRepository csrfTokenRepository) {
+                                 CsrfTokenRepository csrfTokenRepository,
+                                 UserSessionService userSessionService) {
         this.userAccountService = userAccountService;
         this.csrfTokenRepository = csrfTokenRepository;
+        this.userSessionService = userSessionService;
     }
 
     @PostMapping("/login/account")
@@ -56,7 +60,9 @@ public class UserAccountController {
                         UserErrorCodeEnum.ACCOUNT_UNAVAILABLE));
 
         // CSRF 校验阶段通常已经建立 Session；这里确保 Session 存在。
-        request.getSession(true);
+        HttpSession session = request.getSession(true);
+        // 同一浏览器重复登录时先移除旧 Session ID 的索引。
+        userSessionService.unregister(session.getId());
         // 登录前后权限发生变化，更换 Session ID，防止 Session 固定攻击。
         request.changeSessionId();
 
@@ -75,6 +81,7 @@ public class UserAccountController {
         SecurityContext securityContext = SecurityContextHolder.createEmptyContext();
         securityContext.setAuthentication(authentication);
         SecurityContextHolder.setContext(securityContext);
+        userSessionService.register(loginResult.getUserId(), request.getSession(false));
 
         // 身份发生变化后废弃匿名阶段的 CSRF Token，客户端需重新获取。
         csrfTokenRepository.saveToken(null, request, response);

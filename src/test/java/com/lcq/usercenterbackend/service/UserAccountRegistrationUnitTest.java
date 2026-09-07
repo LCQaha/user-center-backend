@@ -5,6 +5,7 @@ import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import com.lcq.usercenterbackend.user.mapper.UserAccountMapper;
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
+import com.lcq.usercenterbackend.user.service.UserBanService;
 import com.lcq.usercenterbackend.user.service.impl.UserAccountServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -28,7 +29,8 @@ class UserAccountRegistrationUnitTest {
     void registerShouldReplaceTemporaryAccountWithIdBasedDefault() {
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
-        UserAccountServiceImpl service = new UserAccountServiceImpl(passwordEncoder);
+        UserAccountServiceImpl service = new UserAccountServiceImpl(
+                passwordEncoder, mock(UserBanService.class));
         ReflectionTestUtils.setField(service, "baseMapper", userAccountMapper);
 
         when(passwordEncoder.encode("Passw0rd!")).thenReturn("password-hash");
@@ -66,7 +68,8 @@ class UserAccountRegistrationUnitTest {
     void registerShouldKeepProvidedCustomAccount() {
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
-        UserAccountServiceImpl service = new UserAccountServiceImpl(passwordEncoder);
+        UserAccountServiceImpl service = new UserAccountServiceImpl(
+                passwordEncoder, mock(UserBanService.class));
         ReflectionTestUtils.setField(service, "baseMapper", userAccountMapper);
 
         when(passwordEncoder.encode("Passw0rd!")).thenReturn("password-hash");
@@ -94,7 +97,8 @@ class UserAccountRegistrationUnitTest {
     void registerShouldRejectBlankNickname() {
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
-        UserAccountServiceImpl service = new UserAccountServiceImpl(passwordEncoder);
+        UserAccountServiceImpl service = new UserAccountServiceImpl(
+                passwordEncoder, mock(UserBanService.class));
         ReflectionTestUtils.setField(service, "baseMapper", userAccountMapper);
 
         BusinessException exception = assertThrows(
@@ -110,7 +114,8 @@ class UserAccountRegistrationUnitTest {
     void registerShouldRejectNicknameLongerThanThirtyChars() {
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
-        UserAccountServiceImpl service = new UserAccountServiceImpl(passwordEncoder);
+        UserAccountServiceImpl service = new UserAccountServiceImpl(
+                passwordEncoder, mock(UserBanService.class));
         ReflectionTestUtils.setField(service, "baseMapper", userAccountMapper);
 
         BusinessException exception = assertThrows(

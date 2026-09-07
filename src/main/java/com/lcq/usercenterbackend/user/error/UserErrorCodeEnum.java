@@ -6,7 +6,8 @@ import com.lcq.usercenterbackend.common.error.ErrorCode;
  * 用户域错误码。
  *
  * <p>A01xx 用于注册，A02xx 用于登录和认证，A03xx 用于账号注销确认；
- * B01xx/B02xx 分别表示注册、登录过程中的系统执行错误，B03xx 用于注销执行错误。</p>
+ * A05xx/A06xx 分别用于管理员角色与封禁操作；B01xx～B06xx 表示对应业务的
+ * 系统执行错误。</p>
  */
 public enum UserErrorCodeEnum implements ErrorCode {
 
@@ -43,6 +44,12 @@ public enum UserErrorCodeEnum implements ErrorCode {
     ADMIN_SELF_ROLE_CHANGE_FORBIDDEN("A0504", "不能修改自己的角色"),
     ADMIN_TARGET_UNAVAILABLE("A0505", "只能修改正常状态账号的角色"),
     ADMIN_ROLE_UNCHANGED("A0506", "用户已经是目标角色"),
+    ADMIN_BAN_SELF_FORBIDDEN("A0601", "不能封禁或解封自己的账号"),
+    ADMIN_BAN_TARGET_FORBIDDEN("A0602", "无权封禁或解封该账号"),
+    USER_ALREADY_BANNED("A0603", "该账号已处于封禁状态"),
+    ACTIVE_BAN_NOT_FOUND("A0604", "该账号没有生效中的封禁记录"),
+    BAN_END_TIME_INVALID("A0605", "封禁截止时间必须晚于当前时间"),
+    ADMIN_BAN_TARGET_UNAVAILABLE("A0606", "只能封禁正常状态的账号"),
 
     USER_SAVE_FAILED("B0101", "用户保存失败"),
     LOGIN_TIME_UPDATE_FAILED("B0201", "登录信息更新失败"),
@@ -50,7 +57,9 @@ public enum UserErrorCodeEnum implements ErrorCode {
     PROFILE_UPDATE_FAILED("B0401", "用户资料更新失败"),
     PASSWORD_CHANGE_FAILED("B0410", "密码修改失败"),
     CONTACT_UPDATE_FAILED("B0420", "联系方式更新失败"),
-    ADMIN_ROLE_UPDATE_FAILED("B0501", "用户角色更新失败");
+    ADMIN_ROLE_UPDATE_FAILED("B0501", "用户角色更新失败"),
+    USER_BAN_FAILED("B0601", "用户封禁失败"),
+    USER_UNBAN_FAILED("B0602", "用户解封失败");
 
     private final String code;
     private final String message;

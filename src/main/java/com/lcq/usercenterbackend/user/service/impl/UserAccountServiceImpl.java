@@ -19,6 +19,9 @@ import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.lcq.usercenterbackend.user.mapper.UserAccountMapper;
 import com.lcq.usercenterbackend.user.service.UserAccountService;
+import com.lcq.usercenterbackend.user.service.UserBanService;
+import com.lcq.usercenterbackend.user.exception.AccountBannedException;
+import com.lcq.usercenterbackend.user.vo.BanNoticeVO;
 import com.lcq.usercenterbackend.user.vo.PublicUserVO;
 import com.lcq.usercenterbackend.user.vo.AccountProfileVO;
 import com.lcq.usercenterbackend.user.vo.AdminUserVO;
@@ -75,6 +78,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private static final String DELETE_CONFIRMATION_WORD = "DELETE";
 
     private final PasswordEncoder passwordEncoder;
+    private final UserBanService userBanService;
 
     private static final long DEFAULT_PAGE = 1L;
     private static final long DEFAULT_PAGE_SIZE = 10L;
@@ -89,8 +93,10 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private static final DateTimeFormatter RESPONSE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    public UserAccountServiceImpl(PasswordEncoder passwordEncoder) {
+    public UserAccountServiceImpl(
+            PasswordEncoder passwordEncoder, UserBanService userBanService) {
         this.passwordEncoder = passwordEncoder;
+        this.userBanService = userBanService;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -749,6 +755,17 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     private void validateAccountStatus(UserAccountDO user) {
         Integer status = user.getStatus();
         if (Integer.valueOf(DISABLED_STATUS).equals(status)) {
+            BanNoticeVO banNotice = userBanService.resolveActiveBan(user.getId());
+            if (banNotice != null) {
+                throw new AccountBannedException(banNotice);
+            }
+            // resolveActiveBan 可能刚刚完成临时封禁的懒过期处理。
+            UserAccountDO refreshed = getById(user.getId());
+            if (refreshed != null
+                    && Integer.valueOf(NORMAL_STATUS).equals(refreshed.getStatus())) {
+                user.setStatus(NORMAL_STATUS);
+                return;
+            }
             throw new BusinessException(UserErrorCodeEnum.ACCOUNT_DISABLED);
         }
         if (Integer.valueOf(CANCELLED_STATUS).equals(status)) {

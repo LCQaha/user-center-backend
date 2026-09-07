@@ -3,6 +3,7 @@ package com.lcq.usercenterbackend.user.controller;
 import com.lcq.usercenterbackend.common.BaseResponse;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
 import com.lcq.usercenterbackend.security.LoginUserPrincipal;
+import com.lcq.usercenterbackend.security.UserSessionService;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
 import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
@@ -40,15 +41,18 @@ class UserAccountControllerTest {
 
     private UserAccountService userAccountService;
     private CsrfTokenRepository csrfTokenRepository;
+    private UserSessionService userSessionService;
     private UserAccountController controller;
 
     @BeforeEach
     void setUp() {
         userAccountService = mock(UserAccountService.class);
         csrfTokenRepository = mock(CsrfTokenRepository.class);
+        userSessionService = mock(UserSessionService.class);
         controller = new UserAccountController(
                 userAccountService,
-                csrfTokenRepository
+                csrfTokenRepository,
+                userSessionService
         );
     }
 
@@ -81,6 +85,7 @@ class UserAccountControllerTest {
         assertEquals("account", response.getData().getType());
         assertEquals("user", response.getData().getCurrentAuthority());
         verify(csrfTokenRepository).saveToken(null, request, servletResponse);
+        verify(userSessionService).register(42L, request.getSession(false));
     }
 
     @Test

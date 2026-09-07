@@ -1,8 +1,8 @@
-# 账号封禁规划
+# 账号封禁设计与实现
 
 ## 目标
 
-账号封禁属于账号状态管理，不阻塞第一阶段权限框架。本阶段先完成登录态与角色权限框架；本文给出后续可以直接落地的最小封禁模型、建表语句和实现范例，但暂不修改业务代码。
+账号封禁属于账号状态管理。本文描述的账号级封禁、解封、审计历史、临时封禁到期恢复和单机会话失效机制已经落地；局部封禁、申诉及分布式 Session 仍按文末规划后续实现。
 
 ## 当前可复用能力
 
@@ -14,7 +14,7 @@
 
 当前权限框架使用 Spring Security 原生 `SecurityContext + HttpSession`。登录时会检查账号状态；后续请求由框架根据 `JSESSIONID` 恢复登录身份，不会为了鉴权而每次查询数据库。
 
-因此，直接在数据库中修改 `status` 不会自动清除已经登录的 Session。后续实现封禁、注销或角色变更接口时，必须在数据库事务提交成功后统一失效该用户的现有 Session。这样既保留原生 Session 的简单模型，也不会让旧权限一直有效。
+因此，业务封禁会在数据库事务提交成功后发布状态变化事件，由单机会话索引统一失效该用户的现有 Session。直接绕过业务代码修改 `status` 仍不会触发这一机制。
 
 ## 第一阶段返回约定
 
@@ -28,9 +28,19 @@
 
 前端收到 `A0202`、`A0203` 或 `A0204` 时，应清除当前用户状态并跳转登录页；收到 `A0205` 时只展示无权限提示或 403 页面，不应退出登录。
 
-## 后续封禁详情
+## 已实现接口
 
-需要展示封禁原因、期限和历史时，再增加独立的 `user_ban_record` 表。建议字段包括：
+| 接口 | 权限 | 说明 |
+| --- | --- | --- |
+| `POST /admin/users/{userid}/ban` | 管理员、超级管理员 | 封禁账号，截止时间为空表示永久封禁 |
+| `POST /admin/users/{userid}/unban` | 管理员、超级管理员 | 手动解封，解封原因必填 |
+| `GET /admin/users/{userid}/ban-records` | 管理员、超级管理员 | 查询完整封禁审计历史 |
+
+普通管理员只能操作普通用户；超级管理员可以操作普通用户和管理员。任何管理员都不能操作自己或超级管理员。路径中的 `userid` 是公开登录账号，内部用户 ID 和操作者 ID 均由后端解析或从登录态获取。
+
+## 封禁详情
+
+封禁原因、期限和历史保存在独立的 `user_ban_record` 表中，字段包括：
 
 - 被封禁用户 ID。
 - 封禁类型和用户可见原因。
@@ -47,7 +57,7 @@
 以下 DDL 兼容当前项目使用的 MySQL 5.7。第一版只处理“整个账号禁止使用”，暂不区分发帖、评论等局部封禁。
 
 ```sql
-CREATE TABLE `user_ban_record` (
+CREATE TABLE IF NOT EXISTS `user_ban_record` (
     `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '封禁记录ID',
     `user_id` BIGINT NOT NULL COMMENT '被封禁用户ID',
     `reason` VARCHAR(500) NOT NULL COMMENT '向用户展示的封禁原因',
@@ -69,6 +79,8 @@ CREATE TABLE `user_ban_record` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户封禁记录表';
 ```
 
+项目启动时通过 `src/main/resources/schema.sql` 幂等创建该表。
+
 第一版不增加外键，原因是 `user_account` 使用逻辑删除，而封禁记录属于需要长期保留的审计信息。用户和管理员是否存在由 Service 层校验。
 
 MySQL 5.7 没有适合本场景的“只允许一条生效记录”部分唯一索引，因此下面两条约束由事务内的 Service 保证：
@@ -78,13 +90,13 @@ MySQL 5.7 没有适合本场景的“只允许一条生效记录”部分唯一�
 
 `user_account` 暂时不需要增加封禁详情字段，继续用现有 `status = 1` 表示当前被禁用。鉴权先查用户表，只有发现 `status = 1` 时才查封禁记录，因此正常请求不会多一次封禁表查询。
 
-## 推荐代码位置
+## 代码位置
 
 ```text
 com.lcq.usercenterbackend.user
-├─ controller/admin
-│  └─ AdminUserBanController.java
-├─ dto/admin
+├─ controller
+│  └─ AdminUserController.java
+├─ dto
 │  ├─ BanUserRequestDTO.java
 │  └─ UnbanUserRequestDTO.java
 ├─ model/do_
@@ -99,41 +111,82 @@ com.lcq.usercenterbackend.user
 └─ vo
    ├─ BanNoticeVO.java
    └─ AdminBanRecordVO.java
+
+src/main/resources/mapper/user
+└─ UserBanRecordMapper.xml
 ```
 
 - `BanNoticeVO` 只包含允许普通用户看到的信息。
 - `AdminBanRecordVO` 可以额外包含管理员、内部备注及解除信息。
-- 管理员接口放在 `controller/admin`，并由权限框架保护 `/admin/**`。
+- 管理员接口由 `AdminUserController` 提供，并由权限框架保护 `/admin/**`。
 
 ## DO 范例
 
 ```java
 @Data
-@TableName("user_ban_record")
+@TableName(value = "user_ban_record")
 public class UserBanRecordDO {
 
-    @TableId(type = IdType.AUTO)
+    @TableId(value = "id", type = IdType.AUTO)
     private Long id;
 
+    @TableField(value = "user_id")
     private Long userId;
+
+    @TableField(value = "reason")
     private String reason;
+
+    @TableField(value = "internal_remark")
     private String internalRemark;
+
+    @TableField(value = "start_at")
     private LocalDateTime startAt;
+
+    @TableField(value = "end_at")
     private LocalDateTime endAt;
+
+    @TableField(value = "record_status")
     private Integer recordStatus;
+
+    @TableField(value = "operator_id")
     private Long operatorId;
+
+    @TableField(value = "revoked_by")
     private Long revokedBy;
+
+    @TableField(value = "revoked_reason")
     private String revokedReason;
+
+    @TableField(value = "revoked_at")
     private LocalDateTime revokedAt;
+
+    @TableField(value = "created_at")
     private LocalDateTime createdAt;
+
+    @TableField(value = "updated_at")
     private LocalDateTime updatedAt;
 }
 ```
 
 ```java
 public interface UserBanRecordMapper extends BaseMapper<UserBanRecordDO> {
+
+    UserBanRecordDO selectLatestActiveByUserId(
+            @Param("userId") long userId,
+            @Param("activeStatus") int activeStatus);
+
+    List<UserBanRecordDO> selectHistoryByUserId(@Param("userId") long userId);
+
+    int revokeActiveRecord(/* 记录、状态、操作者、原因及时间参数 */);
+
+    int expireActiveRecord(/* 记录及状态参数 */);
 }
 ```
+
+以上自定义方法的 SQL 位于 `UserBanRecordMapper.xml`。XML 的 `namespace`
+必须等于 Mapper 接口全限定名，SQL 节点的 `id` 必须等于接口方法名，
+`#{...}` 参数名必须与接口上的 `@Param` 一致。`BaseMapper` 继续提供通用
+的插入和按主键查询，自定义 XML 只承载需要明确 SQL 语义的封禁查询与状态迁移。
 
 记录状态枚举：
 

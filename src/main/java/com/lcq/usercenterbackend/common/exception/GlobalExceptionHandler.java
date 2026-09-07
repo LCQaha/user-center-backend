@@ -3,6 +3,8 @@ package com.lcq.usercenterbackend.common.exception;
 import com.lcq.usercenterbackend.common.BaseResponse;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
+import com.lcq.usercenterbackend.user.exception.AccountBannedException;
+import com.lcq.usercenterbackend.user.vo.BanNoticeVO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +22,18 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(AccountBannedException.class)
+    public ResponseEntity<BaseResponse<BanNoticeVO>> handleAccountBannedException(
+            AccountBannedException exception) {
+        return ResponseEntity
+                .status(HttpStatus.FORBIDDEN)
+                .body(BaseResponse.error(
+                        exception.getErrorCode(),
+                        exception.getMessage(),
+                        exception.getBanNotice()
+                ));
+    }
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<BaseResponse<Void>> handleBusinessException(
@@ -41,7 +55,9 @@ public class GlobalExceptionHandler {
                 || exception.getErrorCode() == UserErrorCodeEnum.ACCOUNT_CANCELLED
                 || exception.getErrorCode() == UserErrorCodeEnum.ACCOUNT_UNAVAILABLE
                 || exception.getErrorCode() == UserErrorCodeEnum.ACCESS_DENIED
-                || exception.getErrorCode() == UserErrorCodeEnum.CSRF_VALIDATION_FAILED) {
+                || exception.getErrorCode() == UserErrorCodeEnum.CSRF_VALIDATION_FAILED
+                || exception.getErrorCode() == UserErrorCodeEnum.ADMIN_BAN_SELF_FORBIDDEN
+                || exception.getErrorCode() == UserErrorCodeEnum.ADMIN_BAN_TARGET_FORBIDDEN) {
             return HttpStatus.FORBIDDEN;
         }
         return HttpStatus.OK;

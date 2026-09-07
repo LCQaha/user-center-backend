@@ -42,6 +42,11 @@ public class BaseResponse<T> implements Serializable {
         return new BaseResponse<>(errorCode.getCode(), message, null);
     }
 
+    public static <T> BaseResponse<T> error(
+            ErrorCode errorCode, String message, T data) {
+        return new BaseResponse<>(errorCode.getCode(), message, data);
+    }
+
     public String getCode() {
         return code;
     }

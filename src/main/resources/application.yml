@@ -14,6 +14,12 @@ mybatis-plus:
 
 
 spring:
+  sql:
+    init:
+      # 目前项目没有引入迁移框架；启动时幂等创建封禁审计表。
+      mode: always
+      schema-locations: classpath:schema.sql
+
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/usercenter}
     username: ${DB_USERNAME:root}

@@ -9,9 +9,13 @@ import com.lcq.usercenterbackend.user.controller.AdminUserController;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
+import com.lcq.usercenterbackend.user.exception.AccountBannedException;
 import com.lcq.usercenterbackend.user.mapper.UserAccountMapper;
+import com.lcq.usercenterbackend.user.mapper.UserBanRecordMapper;
 import com.lcq.usercenterbackend.user.model.enums.UserRoleEnum;
 import com.lcq.usercenterbackend.user.service.UserAccountService;
+import com.lcq.usercenterbackend.user.service.UserBanService;
+import com.lcq.usercenterbackend.user.vo.BanNoticeVO;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -29,6 +33,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Collections;
+import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
@@ -66,9 +71,18 @@ class SecurityAuthorizationTest {
     @MockBean
     private UserAccountService userAccountService;
 
+    @MockBean
+    private UserBanService userBanService;
+
+    @MockBean
+    private UserSessionService userSessionService;
+
     // 主应用上的 @MapperScan 在 WebMvcTest 中仍会注册 Mapper，需要用 Mock 隔离数据库。
     @MockBean
     private UserAccountMapper userAccountMapper;
+
+    @MockBean
+    private UserBanRecordMapper userBanRecordMapper;
 
     @Test
     void loginShouldRequireCsrfTokenEvenThoughItDoesNotRequireAuthentication() throws Exception {
@@ -110,8 +124,11 @@ class SecurityAuthorizationTest {
 
     @Test
     void disabledAccountLoginShouldReturnForbiddenWithBusinessCode() throws Exception {
+        LocalDateTime startAt = LocalDateTime.of(2026, 9, 6, 8, 0);
+        LocalDateTime endAt = LocalDateTime.of(2026, 9, 13, 8, 0);
         when(userAccountService.login("disabledUser", "Passw0rd!"))
-                .thenThrow(new BusinessException(UserErrorCodeEnum.ACCOUNT_DISABLED));
+                .thenThrow(new AccountBannedException(
+                        new BanNoticeVO("发布违规内容", startAt, endAt, false)));
 
         mockMvc.perform(post("/login/account")
                         .with(csrf())
@@ -119,7 +136,11 @@ class SecurityAuthorizationTest {
                         .content("{\"username\":\"disabledUser\",\"password\":\"Passw0rd!\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("A0202"))
-                .andExpect(jsonPath("$.message").value("账号已被禁用"));
+                .andExpect(jsonPath("$.message").value("账号已被禁用"))
+                .andExpect(jsonPath("$.data.reason").value("发布违规内容"))
+                .andExpect(jsonPath("$.data.endAt").value("2026-09-13T08:00:00"))
+                .andExpect(jsonPath("$.data.permanent").value(false))
+                .andExpect(jsonPath("$.data.internalRemark").doesNotExist());
     }
 
     @Test
@@ -286,6 +307,58 @@ class SecurityAuthorizationTest {
                 .andExpect(jsonPath("$.code").value("00000"));
 
         verify(userAccountService).changeUserRole(5L, "zhangsan", "admin");
+    }
+
+    @Test
+    void ordinaryUserShouldNotCallBanEndpoint() throws Exception {
+        mockMvc.perform(post("/admin/users/zhangsan/ban")
+                        .with(loginAs(1L, "user"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"违规内容\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0205"));
+
+        verify(userBanService, never()).banUser(anyLong(), any(), any());
+    }
+
+    @Test
+    void administratorShouldBanUserWithCsrfToken() throws Exception {
+        mockMvc.perform(post("/admin/users/zhangsan/ban")
+                        .with(loginAs(2L, "admin"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"违规内容\","
+                                + "\"endAt\":\"2026-09-13T08:00:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"));
+
+        verify(userBanService).banUser(anyLong(), any(), any());
+    }
+
+    @Test
+    void banEndpointShouldValidateReason() throws Exception {
+        mockMvc.perform(post("/admin/users/zhangsan/ban")
+                        .with(loginAs(2L, "admin"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"   \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("A0001"))
+                .andExpect(jsonPath("$.message").value("封禁原因不能为空"));
+
+        verify(userBanService, never()).banUser(anyLong(), any(), any());
+    }
+
+    @Test
+    void administratorShouldListBanHistory() throws Exception {
+        when(userBanService.listBanRecords(2L, "zhangsan"))
+                .thenReturn(Collections.emptyList());
+
+        mockMvc.perform(get("/admin/users/zhangsan/ban-records")
+                        .with(loginAs(2L, "admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
     }
 
     @Test
