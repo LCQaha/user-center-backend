@@ -1,0 +1,28 @@
+# 生产环境专用配置
+server:
+  shutdown: graceful
+  forward-headers-strategy: framework
+
+  servlet:
+    session:
+      cookie:
+        # 生产环境通过 HTTPS 访问
+        secure: true
+
+spring:
+  # 将 /run/secrets/DB_PASSWORD 读取为名为 DB_PASSWORD 的配置属性
+  config:
+    import: "configtree:/run/secrets/"
+
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+  sql:
+    init:
+      # 生产表结构由部署前的 SQL 脚本维护，业务账号不执行 DDL
+      mode: never
