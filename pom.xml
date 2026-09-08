@@ -4,7 +4,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.lcq</groupId>
     <artifactId>usercenter-backend</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <name>usercenter-backend</name>
     <description>usercenter-backend</description>
     <properties>
@@ -114,7 +114,7 @@
                 <version>${spring-boot.version}</version>
                 <configuration>
                     <mainClass>com.lcq.usercenterbackend.UsercenterBackendApplication</mainClass>
-                    <skip>true</skip>
+
                 </configuration>
                 <executions>
                     <execution>
