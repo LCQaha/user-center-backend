@@ -9,10 +9,24 @@ server:
         # 生产环境通过 HTTPS 访问
         secure: true
 
+# 生产环境默认使用 Redis 共享登录态，多实例部署时才能一致地踢人。
+# Redis 意外不可用时应用不会启动失败，而是降级为内存 Session 并打印告警；
+# 确实不需要 Redis 时，把 SESSION_STORE_TYPE 显式设为 memory 即可。
+usercenter:
+  session:
+    store-type: ${SESSION_STORE_TYPE:redis}
+
 spring:
   # 将 /run/secrets/DB_PASSWORD 读取为名为 DB_PASSWORD 的配置属性
   config:
     import: "configtree:/run/secrets/"
+
+  # 生产环境的 Redis 连接信息由部署环境注入：host 不设默认值，
+  # 缺失时启动即暴露问题，避免悄悄连到 localhost 却以为在用 Redis。
+  redis:
+    host: ${REDIS_HOST}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
 
   lifecycle:
     timeout-per-shutdown-phase: 30s

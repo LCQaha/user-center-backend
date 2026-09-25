@@ -16,6 +16,6 @@ public class UserAuthorizationChangedListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onAuthorizationChanged(UserAuthorizationChangedEvent event) {
-        userSessionService.expireAll(event.getUserId());
+        userSessionService.expireAll(event.getUserAccount());
     }
 }

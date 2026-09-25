@@ -1,77 +1,59 @@
 package com.lcq.usercenterbackend.security;
 
+import com.lcq.usercenterbackend.security.session.InMemorySessionIndex;
+import com.lcq.usercenterbackend.security.session.RedisSessionIndex;
+import com.lcq.usercenterbackend.security.session.SessionIndex;
+import com.lcq.usercenterbackend.security.session.SwitchableSessionRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import javax.servlet.http.HttpSession;
-import javax.servlet.http.HttpSessionEvent;
-import javax.servlet.http.HttpSessionListener;
-import java.util.ArrayList;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 单机 Session 索引，用于封禁后立即失效目标用户的全部登录态。
- * 分布式部署时应替换为 Spring Session + Redis 的索引仓库。
+ * 登录态统一入口，用于封禁、改权限、注销时失效目标用户的全部会话。
+ *
+ * <p>底层存储由 Spring Session 决定，本类只负责选出对应的索引实现：
+ * <ul>
+ *   <li>Redis 可用：{@link RedisSessionIndex}，借助框架的主体名索引跨实例踢人；</li>
+ *   <li>未启用 Redis，或 Redis 不可用而降级：{@link InMemorySessionIndex}，只管本实例。</li>
+ * </ul>
+ * 业务代码只依赖本类，不感知具体存储。
  */
 @Slf4j
 @Service
-public class UserSessionService implements HttpSessionListener {
+public class UserSessionService implements SessionIndex {
 
-    private final Map<Long, Map<String, HttpSession>> sessionsByUser =
-            new ConcurrentHashMap<>();
-    private final Map<String, Long> usersBySession = new ConcurrentHashMap<>();
+    private final SessionIndex sessionIndex;
 
-    public void register(long userId, HttpSession session) {
-        if (session == null) {
-            return;
+    public UserSessionService(InMemorySessionIndex inMemorySessionIndex,
+                              ObjectProvider<SwitchableSessionRepository> repositoryProvider) {
+        SwitchableSessionRepository repository = repositoryProvider.getIfAvailable();
+        if (repository != null && !repository.isMemoryOnly()) {
+            this.sessionIndex = new RedisSessionIndex(repository);
+        } else {
+            this.sessionIndex = inMemorySessionIndex;
         }
-        String sessionId = session.getId();
-        Long previousUserId = usersBySession.put(sessionId, userId);
-        if (previousUserId != null && previousUserId != userId) {
-            remove(previousUserId, sessionId);
-        }
-        sessionsByUser
-                .computeIfAbsent(userId, ignored -> new ConcurrentHashMap<>())
-                .put(sessionId, session);
-    }
-
-    public void expireAll(long userId) {
-        Map<String, HttpSession> sessions = sessionsByUser.remove(userId);
-        if (sessions == null) {
-            return;
-        }
-        for (Map.Entry<String, HttpSession> entry
-                : new ArrayList<>(sessions.entrySet())) {
-            usersBySession.remove(entry.getKey(), userId);
-            try {
-                entry.getValue().invalidate();
-            } catch (IllegalStateException exception) {
-                log.debug("Session 已失效，sessionId={}", entry.getKey());
-            }
-        }
-    }
-
-    public void unregister(String sessionId) {
-        if (sessionId == null) {
-            return;
-        }
-        Long userId = usersBySession.remove(sessionId);
-        if (userId != null) {
-            remove(userId, sessionId);
-        }
+        log.info("登录态索引实现：{}", this.sessionIndex.storeType());
     }
 
     @Override
-    public void sessionDestroyed(HttpSessionEvent event) {
-        String sessionId = event.getSession().getId();
-        unregister(sessionId);
+    public void register(String userAccount, HttpSession session) {
+        sessionIndex.register(userAccount, session);
     }
 
-    private void remove(long userId, String sessionId) {
-        sessionsByUser.computeIfPresent(userId, (ignored, sessions) -> {
-            sessions.remove(sessionId);
-            return sessions.isEmpty() ? null : sessions;
-        });
+    @Override
+    public void expireAll(String userAccount) {
+        sessionIndex.expireAll(userAccount);
+    }
+
+    @Override
+    public void unregister(String sessionId) {
+        sessionIndex.unregister(sessionId);
+    }
+
+    @Override
+    public String storeType() {
+        return sessionIndex.storeType();
     }
 }

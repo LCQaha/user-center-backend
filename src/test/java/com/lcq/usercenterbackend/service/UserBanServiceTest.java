@@ -82,7 +82,7 @@ class UserBanServiceTest {
         ArgumentCaptor<UserAuthorizationChangedEvent> eventCaptor =
                 ArgumentCaptor.forClass(UserAuthorizationChangedEvent.class);
         verify(eventPublisher).publishEvent(eventCaptor.capture());
-        assertEquals(42L, eventCaptor.getValue().getUserId());
+        assertEquals("target", eventCaptor.getValue().getUserAccount());
     }
 
     @Test

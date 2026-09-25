@@ -102,7 +102,8 @@ public class UserBanServiceImpl implements UserBanService {
             throw new BusinessException(UserErrorCodeEnum.USER_BAN_FAILED);
         }
 
-        eventPublisher.publishEvent(new UserAuthorizationChangedEvent(target.getId()));
+        eventPublisher.publishEvent(
+                new UserAuthorizationChangedEvent(target.getUserAccount()));
         log.info("用户已封禁，operatorId={}，targetUserId={}，endAt={}",
                 operator.userId, target.getId(), request.getEndAt());
     }
@@ -129,7 +130,7 @@ public class UserBanServiceImpl implements UserBanService {
         if (isExpired(activeBan, now)) {
             expireBan(activeBan, now);
             eventPublisher.publishEvent(
-                    new UserAuthorizationChangedEvent(target.getId()));
+                    new UserAuthorizationChangedEvent(target.getUserAccount()));
             return;
         }
 
@@ -152,7 +153,8 @@ public class UserBanServiceImpl implements UserBanService {
             throw new BusinessException(UserErrorCodeEnum.USER_UNBAN_FAILED);
         }
 
-        eventPublisher.publishEvent(new UserAuthorizationChangedEvent(target.getId()));
+        eventPublisher.publishEvent(
+                new UserAuthorizationChangedEvent(target.getUserAccount()));
         log.info("用户已解封，operatorId={}，targetUserId={}",
                 operator.userId, target.getId());
     }

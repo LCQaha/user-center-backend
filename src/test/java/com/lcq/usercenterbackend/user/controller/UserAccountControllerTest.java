@@ -67,7 +67,7 @@ class UserAccountControllerTest {
         requestDTO.setUsername("testUser");
         requestDTO.setPassword("Passw0rd!");
         when(userAccountService.login("testUser", "Passw0rd!"))
-                .thenReturn(new LoginResultDTO(42L, "user"));
+                .thenReturn(new LoginResultDTO(42L, "user", "testUser"));
         MockHttpServletRequest request = new MockHttpServletRequest();
         MockHttpServletResponse servletResponse = new MockHttpServletResponse();
 
@@ -85,7 +85,7 @@ class UserAccountControllerTest {
         assertEquals("account", response.getData().getType());
         assertEquals("user", response.getData().getCurrentAuthority());
         verify(csrfTokenRepository).saveToken(null, request, servletResponse);
-        verify(userSessionService).register(42L, request.getSession(false));
+        verify(userSessionService).register("testUser", request.getSession(false));
     }
 
     @Test
@@ -107,7 +107,7 @@ class UserAccountControllerTest {
                 new CurrentUserDTO(
                         42L, "testUser", "测试用户", "/avatar.png", "user");
         LoginUserPrincipal principal =
-                new LoginUserPrincipal(42L, UserRoleEnum.USER);
+                new LoginUserPrincipal(42L, UserRoleEnum.USER, "testUser");
         when(userAccountService.getCurrentUser(42L)).thenReturn(currentUserDTO);
 
         BaseResponse<CurrentUserVO> response = controller.currentUser(principal);
@@ -159,7 +159,7 @@ class UserAccountControllerTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         MockHttpSession session = (MockHttpSession) request.getSession(true);
         MockHttpServletResponse servletResponse = new MockHttpServletResponse();
-        LoginUserPrincipal principal = new LoginUserPrincipal(42L, UserRoleEnum.USER);
+        LoginUserPrincipal principal = new LoginUserPrincipal(42L, UserRoleEnum.USER, "testUser");
         when(userAccountService.deleteUser(42L, "Passw0rd!", "DELETE")).thenReturn(true);
 
         UserDeleteRequestDTO deleteRequest = new UserDeleteRequestDTO();
@@ -198,7 +198,7 @@ class UserAccountControllerTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         MockHttpSession session = (MockHttpSession) request.getSession(true);
         MockHttpServletResponse servletResponse = new MockHttpServletResponse();
-        LoginUserPrincipal principal = new LoginUserPrincipal(42L, UserRoleEnum.USER);
+        LoginUserPrincipal principal = new LoginUserPrincipal(42L, UserRoleEnum.USER, "testUser");
         when(userAccountService.deleteUser(42L, "WrongPass1!", "DELETE"))
                 .thenThrow(new BusinessException(UserErrorCodeEnum.DELETE_PASSWORD_INVALID));
 

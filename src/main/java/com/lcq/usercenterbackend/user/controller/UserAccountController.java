@@ -66,7 +66,8 @@ public class UserAccountController {
         // 登录前后权限发生变化，更换 Session ID，防止 Session 固定攻击。
         request.changeSessionId();
 
-        LoginUserPrincipal principal = new LoginUserPrincipal(loginResult.getUserId(), role);
+        LoginUserPrincipal principal = new LoginUserPrincipal(
+                loginResult.getUserId(), role, loginResult.getUserAccount());
         UsernamePasswordAuthenticationToken authentication =
                 new UsernamePasswordAuthenticationToken(
                         principal,
@@ -81,7 +82,8 @@ public class UserAccountController {
         SecurityContext securityContext = SecurityContextHolder.createEmptyContext();
         securityContext.setAuthentication(authentication);
         SecurityContextHolder.setContext(securityContext);
-        userSessionService.register(loginResult.getUserId(), request.getSession(false));
+        userSessionService.register(
+                loginResult.getUserAccount(), request.getSession(false));
 
         // 身份发生变化后废弃匿名阶段的 CSRF Token，客户端需重新获取。
         csrfTokenRepository.saveToken(null, request, response);

@@ -12,8 +12,32 @@ server:
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
 
+# 登录态存储选择，取值只有两个：
+#   memory（默认）—— 单机内存 Session，开发环境不需要 Redis 即可启动；
+#   redis         —— Spring Session + Redis，多实例共享登录态。
+# 即使选了 redis，只要连不上 Redis，应用也会自动降级为内存 Session 并打印告警。
+usercenter:
+  session:
+    store-type: ${SESSION_STORE_TYPE:memory}
+    timeout: 30m
+    redis:
+      namespace: ${SESSION_REDIS_NAMESPACE:usercenter:session}
+
 
 spring:
+  # 注意：这里刻意不设置 spring.session.store-type。
+  # 它是 Spring Boot 自己的枚举型开关（只有 redis/jdbc/... 没有 memory），
+  # 一旦设置就会触发 Boot 的 Session 自动配置，与本项目的 SessionStoreConfig
+  # 争抢 SessionRepositoryFilter。存储选择改由 usercenter.session.store-type 控制。
+  #
+  # Redis 连接配置，仅当 usercenter.session.store-type=redis 时才会被使用。
+  # 若配置的 Redis 连不上，应用会自动降级为内存 Session 并打印告警。
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
+    timeout: 2s
+
   sql:
     init:
       # 目前项目没有引入迁移框架；启动时幂等创建封禁审计表。

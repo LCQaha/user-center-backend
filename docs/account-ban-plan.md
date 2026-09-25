@@ -2,7 +2,7 @@
 
 ## 目标
 
-账号封禁属于账号状态管理。本文描述的账号级封禁、解封、审计历史、临时封禁到期恢复和单机会话失效机制已经落地；局部封禁、申诉及分布式 Session 仍按文末规划后续实现。
+账号封禁属于账号状态管理。本文描述的账号级封禁、解封、审计历史、临时封禁到期恢复和会话失效机制已经落地，登录态可通过 `usercenter.session.store-type` 在单机内存与 Spring Session + Redis 之间切换（详见「登录与 Session 失效接入范例」）；局部封禁与申诉仍按文末规划后续实现。
 
 ## 当前可复用能力
 
@@ -12,9 +12,9 @@
 - `1`：禁用，不允许登录；已登录用户再次请求时应终止 Session。
 - `2`：注销，不允许登录；已登录用户再次请求时应终止 Session。
 
-当前权限框架使用 Spring Security 原生 `SecurityContext + HttpSession`。登录时会检查账号状态；后续请求由框架根据 `JSESSIONID` 恢复登录身份，不会为了鉴权而每次查询数据库。
+当前权限框架使用 Spring Security 原生 `SecurityContext + HttpSession`，会话本身由 Spring Session 承载（默认内存，可切换为 Redis）。登录时会检查账号状态；后续请求由框架根据会话 Cookie（内存模式为 `SESSION`）恢复登录身份，不会为了鉴权而每次查询数据库。
 
-因此，业务封禁会在数据库事务提交成功后发布状态变化事件，由单机会话索引统一失效该用户的现有 Session。直接绕过业务代码修改 `status` 仍不会触发这一机制。
+因此，业务封禁会在数据库事务提交成功后发布状态变化事件，由登录态索引统一失效该用户的现有 Session。直接绕过业务代码修改 `status` 仍不会触发这一机制。
 
 ## 第一阶段返回约定
 
@@ -380,11 +380,12 @@ if (Integer.valueOf(DISABLED_STATUS).equals(user.getStatus())) {
 }
 ```
 
-封禁或角色变更成功后发布权限变更事件：
+封禁或角色变更成功后发布权限变更事件。事件携带**账号**而不是用户 ID：
+失效 Redis 登录态需要按主体名（即账号）反查会话索引。
 
 ```java
 applicationEventPublisher.publishEvent(
-        new UserAuthorizationChangedEvent(targetUserId)
+        new UserAuthorizationChangedEvent(target.getUserAccount())
 );
 ```
 
@@ -393,11 +394,20 @@ applicationEventPublisher.publishEvent(
 ```java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 public void onAuthorizationChanged(UserAuthorizationChangedEvent event) {
-    userSessionService.expireAll(event.getUserId());
+    userSessionService.expireAll(event.getUserAccount());
 }
 ```
 
-`UserSessionService` 的单机实现可以维护“用户 ID -> Session ID”索引；分布式部署时改用 Spring Session + Redis 的索引仓库。会话失效后，用户下一次请求会被 Spring Security 当作未登录请求处理。若需要在这一次请求中直接展示封禁详情，可以另外提供公开的封禁状态查询接口，不要把每次业务请求都改成数据库鉴权。
+`UserSessionService` 会按当前生效的存储选择索引实现：
+
+- **Redis（`usercenter.session.store-type=redis`）**：登录主体实现了
+  `java.security.Principal`，`getName()` 返回账号，Spring Session 据此自动维护
+  “主体名 -> 会话”索引；封禁时按该索引反查会话并逐个置为过期，因此**多实例部署
+  下也能一次性踢掉某用户的全部登录态**。
+- **内存（默认，或 Redis 不可用而降级）**：维护 “账号 -> HttpSession” 索引，
+  只能失效当前实例上的会话。
+
+会话失效后，用户下一次请求会被 Spring Security 当作未登录请求处理。若需要在这一次请求中直接展示封禁详情，可以另外提供公开的封禁状态查询接口，不要把每次业务请求都改成数据库鉴权。
 
 如果用户表显示已禁用，但没有找到生效中的封禁记录，应记录告警并返回不带详情的 `A0202`，不能因此放行用户。
 
@@ -464,7 +474,6 @@ public static <T> BaseResponse<T> error(
 - 多种范围的局部封禁，例如只禁止发帖或评论。
 - 申诉流程。
 - 自动风控封禁。
-- Redis Session 集中踢下线。
 - 定时扫描临时封禁到期记录。
 
 这些能力在权限框架和管理员基础接口稳定后再分阶段加入。

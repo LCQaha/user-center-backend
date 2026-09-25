@@ -98,7 +98,7 @@ class SecurityAuthorizationTest {
     @Test
     void loginShouldSucceedWithCsrfTokenWithoutAuthentication() throws Exception {
         when(userAccountService.login("normalUser", "Passw0rd!"))
-                .thenReturn(new LoginResultDTO(1L, "user"));
+                .thenReturn(new LoginResultDTO(1L, "user", "normalUser"));
 
         MvcResult loginResult = mockMvc.perform(post("/login/account")
                         .with(csrf())
@@ -374,7 +374,7 @@ class SecurityAuthorizationTest {
 
     private RequestPostProcessor loginAs(long userId, String access) {
         UserRoleEnum role = UserRoleEnum.fromAccess(access).orElseThrow();
-        LoginUserPrincipal principal = new LoginUserPrincipal(userId, role);
+        LoginUserPrincipal principal = new LoginUserPrincipal(userId, role, "user" + userId);
         UsernamePasswordAuthenticationToken authentication =
                 new UsernamePasswordAuthenticationToken(
                         principal,

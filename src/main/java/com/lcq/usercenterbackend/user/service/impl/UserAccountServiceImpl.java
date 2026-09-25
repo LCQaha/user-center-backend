@@ -240,7 +240,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         }
 
         log.info("登录成功，用户 ID：{}，账号：{}", user.getId(), account);
-        return new LoginResultDTO(user.getId(), access);
+        return new LoginResultDTO(user.getId(), access, account);
     }
 
     @Override
