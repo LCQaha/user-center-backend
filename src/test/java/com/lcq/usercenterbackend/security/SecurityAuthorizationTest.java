@@ -23,6 +23,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.session.web.http.CookieSerializer;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
@@ -76,6 +77,9 @@ class SecurityAuthorizationTest {
 
     @MockBean
     private UserSessionService userSessionService;
+
+    @MockBean
+    private CookieSerializer cookieSerializer;
 
     // 主应用上的 @MapperScan 在 WebMvcTest 中仍会注册 Mapper，需要用 Mock 隔离数据库。
     @MockBean

@@ -61,8 +61,6 @@ public class UserAccountController {
 
         // CSRF 校验阶段通常已经建立 Session；这里确保 Session 存在。
         HttpSession session = request.getSession(true);
-        // 同一浏览器重复登录时先移除旧 Session ID 的索引。
-        userSessionService.unregister(session.getId());
         // 登录前后权限发生变化，更换 Session ID，防止 Session 固定攻击。
         request.changeSessionId();
 
@@ -80,8 +78,8 @@ public class UserAccountController {
         // 放入 Spring Security 上下文；请求结束时框架会自动保存到 HttpSession。
         SecurityContext securityContext = SecurityContextHolder.createEmptyContext();
         securityContext.setAuthentication(authentication);
+        userSessionService.register(loginResult.getUserId(), session);
         SecurityContextHolder.setContext(securityContext);
-        userSessionService.register(loginResult.getUserId(), request.getSession(false));
 
         // 身份发生变化后废弃匿名阶段的 CSRF Token，客户端需重新获取。
         csrfTokenRepository.saveToken(null, request, response);

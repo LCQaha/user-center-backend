@@ -1,0 +1,76 @@
+name: Release backend
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: usercenter
+          MYSQL_USER: usercenter_test
+          MYSQL_PASSWORD: ci-test-only
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysql --protocol=tcp -h127.0.0.1 -uusercenter_test -pci-test-only usercenter -e 'SELECT 1'"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Create test tables
+        env:
+          MYSQL_PWD: ci-test-only
+        run: |
+          for schema in docs/sql/20260908_00{1,2}_*.sql; do
+            mysql --protocol=tcp --host=127.0.0.1 --user=usercenter_test usercenter < "$schema"
+          done
+      - name: Test and package
+        env:
+          DB_URL: jdbc:mysql://127.0.0.1:3306/usercenter?allowPublicKeyRetrieval=true&sslMode=DISABLED
+          DB_USERNAME: usercenter_test
+          DB_PASSWORD: ci-test-only
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+        run: |
+          mvn --batch-mode --no-transfer-progress -DfailIfNoTests=true clean verify
+          test -s "target/usercenter-backend-${GITHUB_REF_NAME#v}.jar"
+          tar -czf target/usercenter-redis-kit.tgz -C deploy/redis \
+            redis.compose.yml backend.redis.override.yaml prepare-redis.sh
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A local-assets tag reserves publication for the exact binaries tested by the maintainer.
+          source=$(git for-each-ref --format='%(trailers:key=Release-Assets,valueonly)' "$GITHUB_REF")
+          if [[ "$source" == local ]]; then
+            echo "This tag uses locally verified assets. Publish them with gh release create."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+            "target/usercenter-backend-${GITHUB_REF_NAME#v}.jar" target/usercenter-redis-kit.tgz

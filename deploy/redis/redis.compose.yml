@@ -1,0 +1,20 @@
+name: usercenter-redis-prod
+services:
+  usercenter-redis:
+    image: ${REDIS_IMAGE:?Run prepare-redis.sh to pin the image}
+    restart: unless-stopped
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - /srv/redis/data:/data
+    networks:
+      - usercenter-redis-net
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  usercenter-redis-net:
+    name: usercenter-redis-net
+    external: true

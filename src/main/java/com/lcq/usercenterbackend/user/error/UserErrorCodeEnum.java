@@ -26,6 +26,7 @@ public enum UserErrorCodeEnum implements ErrorCode {
     ACCOUNT_UNAVAILABLE("A0204", "账号状态异常"),
     ACCESS_DENIED("A0205", "当前账号无权访问该资源"),
     CSRF_VALIDATION_FAILED("A0206", "请求安全校验失败，请重新获取安全令牌"),
+    SESSION_DEVICE_LIMIT("A0207", "登录设备数已达上限，此会话已下线"),
 
     DELETE_CONFIRMATION_INVALID("A0301", "注销确认信息错误"),
     DELETE_PASSWORD_INVALID("A0310", "当前密码错误"),

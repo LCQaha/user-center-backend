@@ -2,6 +2,8 @@ package com.lcq.usercenterbackend.user.mapper;
 
 import com.lcq.usercenterbackend.user.model.do_.UserAccountDO;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
 * @author Lenovo
@@ -12,6 +14,8 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 
 public interface UserAccountMapper extends BaseMapper<UserAccountDO> {
 
+    @Select("SELECT CASE WHEN deleted_at IS NULL THEN status ELSE 2 END FROM user_account WHERE id = #{id} FOR UPDATE")
+    Integer lockSessionOwnerStatus(@Param("id") long id);
 }
 
 

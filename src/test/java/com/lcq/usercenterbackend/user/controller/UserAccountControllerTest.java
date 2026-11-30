@@ -28,10 +28,12 @@ import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -69,6 +71,12 @@ class UserAccountControllerTest {
         when(userAccountService.login("testUser", "Passw0rd!"))
                 .thenReturn(new LoginResultDTO(42L, "user"));
         MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpSession session = (MockHttpSession) request.getSession(true);
+        String previousSessionId = session.getId();
+        doAnswer(invocation -> {
+            assertNotEquals(previousSessionId, session.getId());
+            return null;
+        }).when(userSessionService).register(42L, session);
         MockHttpServletResponse servletResponse = new MockHttpServletResponse();
 
         BaseResponse<LoginResultVO> response =
@@ -80,12 +88,12 @@ class UserAccountControllerTest {
         assertEquals(42L, principal.getUserId());
         assertEquals(UserRoleEnum.USER, principal.getRole());
         assertTrue(securityContext.getAuthentication().isAuthenticated());
-        assertTrue(request.getSession(false) != null);
+        assertSame(session, request.getSession(false));
         assertEquals("ok", response.getData().getStatus());
         assertEquals("account", response.getData().getType());
         assertEquals("user", response.getData().getCurrentAuthority());
         verify(csrfTokenRepository).saveToken(null, request, servletResponse);
-        verify(userSessionService).register(42L, request.getSession(false));
+        verify(userSessionService).register(42L, session);
     }
 
     @Test

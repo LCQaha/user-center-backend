@@ -13,7 +13,22 @@ mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
 
 
+usercenter:
+  session:
+    max-active: ${SESSION_MAX_ACTIVE:2}
+
 spring:
+  session:
+    store-type: redis
+    redis:
+      # JSON 会话独立存储，切换后需重新登录。
+      namespace: usercenter:session:json-v1
+      flush-mode: immediate
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
+    timeout: 2s
   sql:
     init:
       # 目前项目没有引入迁移框架；启动时幂等创建封禁审计表。

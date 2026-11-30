@@ -1,0 +1,18 @@
+services:
+  usercenter-backend:
+    environment:
+      REDIS_HOST: usercenter-redis
+      REDIS_PORT: "6379"
+      SPRING_SESSION_REDIS_CONFIGUREACTION: none
+    networks:
+      - usercenter-redis-net
+    secrets:
+      - source: usercenter_redis_password
+        target: REDIS_PASSWORD
+secrets:
+  usercenter_redis_password:
+    file: /opt/secrets/usercenter/REDIS_PASSWORD
+networks:
+  usercenter-redis-net:
+    external: true
+    name: usercenter-redis-net

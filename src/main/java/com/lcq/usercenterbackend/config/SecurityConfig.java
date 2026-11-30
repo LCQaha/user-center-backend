@@ -2,12 +2,17 @@ package com.lcq.usercenterbackend.config;
 
 import com.lcq.usercenterbackend.security.RestAccessDeniedHandler;
 import com.lcq.usercenterbackend.security.RestAuthenticationEntryPoint;
+import com.lcq.usercenterbackend.security.SecurityErrorResponseWriter;
+import com.lcq.usercenterbackend.security.SessionAccessFilter;
+import com.lcq.usercenterbackend.security.UserSessionService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.SecurityContextPersistenceFilter;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.session.web.http.CookieSerializer;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 
 /** 项目统一的登录态、URL 权限和 CSRF 配置。 */
@@ -38,8 +43,9 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            CsrfTokenRepository csrfTokenRepository) throws Exception {
-        http
+            CsrfTokenRepository csrfTokenRepository,
+            UserSessionService sessions, SecurityErrorResponseWriter errors, CookieSerializer cookies) throws Exception {
+        http.addFilterBefore(new SessionAccessFilter(sessions, errors, cookies), SecurityContextPersistenceFilter.class)
                 .csrf(csrf -> csrf
                         // 所有写请求（包括登录、注册）统一校验 CSRF Token。
                         .csrfTokenRepository(csrfTokenRepository))
