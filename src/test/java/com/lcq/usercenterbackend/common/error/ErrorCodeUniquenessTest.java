@@ -1,6 +1,7 @@
 package com.lcq.usercenterbackend.common.error;
 
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
+import com.lcq.usercenterbackend.mail.MailErrorCode;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
@@ -14,7 +15,8 @@ class ErrorCodeUniquenessTest {
     void allErrorCodesShouldBeUnique() {
         ErrorCode[][] groups = {
                 CommonErrorCodeEnum.values(),
-                UserErrorCodeEnum.values()
+                UserErrorCodeEnum.values(),
+                MailErrorCode.values()
         };
         Set<String> codes = new HashSet<>();
 

@@ -5,6 +5,11 @@ import com.lcq.usercenterbackend.common.exception.BusinessException;
 import com.lcq.usercenterbackend.security.LoginUserPrincipal;
 import com.lcq.usercenterbackend.user.dto.AccountProfileUpdateRequestDTO;
 import com.lcq.usercenterbackend.user.dto.BindEmailRequestDTO;
+import com.lcq.usercenterbackend.user.dto.BindEmailCodeRequestDTO;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService.Issue;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.validation.Valid;
 import com.lcq.usercenterbackend.user.dto.BindPhoneRequestDTO;
 import com.lcq.usercenterbackend.user.dto.ChangePasswordRequestDTO;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
@@ -68,18 +73,17 @@ public class AccountSettingsController {
         return BaseResponse.success(null);
     }
 
-    @PostMapping("/email")
-    public BaseResponse<Void> bindEmail(
-            @AuthenticationPrincipal LoginUserPrincipal loginUser,
-            @RequestBody BindEmailRequestDTO request) {
-        userAccountService.bindEmail(requireUserId(loginUser), request.getEmail());
-        return BaseResponse.success(null);
+    @PostMapping("/email/code")
+    public BaseResponse<Issue> sendBindingCode(@AuthenticationPrincipal LoginUserPrincipal loginUser,
+            @Valid @RequestBody BindEmailCodeRequestDTO request, HttpServletRequest servletRequest) {
+        return BaseResponse.success(userAccountService.issueBindingCode(requireUserId(loginUser),
+                request.email(), request.password(), servletRequest.getRemoteAddr()));
     }
 
-    @DeleteMapping("/email")
-    public BaseResponse<Void> unbindEmail(
-            @AuthenticationPrincipal LoginUserPrincipal loginUser) {
-        userAccountService.unbindEmail(requireUserId(loginUser));
+    @PostMapping("/email")
+    public BaseResponse<Void> bindEmail(@AuthenticationPrincipal LoginUserPrincipal loginUser,
+            @Valid @RequestBody BindEmailRequestDTO request) {
+        userAccountService.bindEmail(requireUserId(loginUser), request);
         return BaseResponse.success(null);
     }
 

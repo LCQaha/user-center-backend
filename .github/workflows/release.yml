@@ -47,7 +47,7 @@ jobs:
         env:
           MYSQL_PWD: ci-test-only
         run: |
-          for schema in docs/sql/20260908_00{1,2}_*.sql; do
+          for schema in docs/sql/20260908_00{1,2}_*.sql src/main/resources/sql/20261130_email_claim.sql; do
             mysql --protocol=tcp --host=127.0.0.1 --user=usercenter_test usercenter < "$schema"
           done
       - name: Test and package

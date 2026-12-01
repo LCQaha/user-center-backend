@@ -1,5 +1,7 @@
 package com.lcq.usercenterbackend.service;
 
+import org.springframework.boot.test.mock.mockito.MockBean;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService;
 import com.lcq.usercenterbackend.user.dto.BanUserRequestDTO;
 import com.lcq.usercenterbackend.user.dto.RegisterResultDTO;
 import com.lcq.usercenterbackend.user.dto.UnbanUserRequestDTO;
@@ -20,6 +22,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import static com.lcq.usercenterbackend.service.RegistrationRequests.registration;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,6 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @SpringBootTest
 @Transactional
 class UserBanServiceIntegrationTest {
+
+    @MockBean
+    private RegistrationEmailVerificationService emailVerification;
 
     private static final String PASSWORD = "Passw0rd!";
 
@@ -108,7 +114,7 @@ class UserBanServiceIntegrationTest {
 
     private RegisterResultDTO register(String prefix) {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
-        return userAccountService.register(
-                prefix + suffix, prefix + "用户", PASSWORD, PASSWORD);
+        return userAccountService.register(registration(
+                prefix + suffix, prefix + "用户", PASSWORD, PASSWORD));
     }
 }

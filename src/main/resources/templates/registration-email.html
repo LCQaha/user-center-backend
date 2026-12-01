@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>UserCenter {{action}}验证码</title>
+    <style>
+        @media screen and (max-width: 480px) {
+            .outer { padding: 12px 8px !important; }
+            .inset { padding-left: 20px !important; padding-right: 20px !important; }
+        }
+    </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;color:#172033;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f5f9">
+    <tr><td align="center" class="outer" style="padding:24px 12px;">
+        <!--[if mso]><table role="presentation" width="680" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff"
+               style="max-width:680px;border:1px solid #dce3eb;border-radius:16px;border-spacing:0;">
+            <tr><td class="inset" bgcolor="#172033" style="padding:22px 28px;color:#ffffff;border-radius:15px 15px 0 0;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                    <tr>
+                        <td width="36" height="36" align="center" valign="middle" bgcolor="#ffffff" aria-hidden="true"
+                            style="border-radius:8px;color:#172033;">
+                            <span style="display:inline-block;border:2px solid #172033;border-radius:5px 5px 9px 9px;font:700 13px/16px Arial,sans-serif;width:15px;text-align:center;">&#10003;</span>
+                        </td>
+                        <td style="padding-left:10px;color:#ffffff;font-size:22px;font-weight:700;">UserCenter</td>
+                    </tr>
+                </table>
+                <p style="margin:8px 0 0;color:#b5c3d7;font-size:12px;line-height:18px;letter-spacing:.6px;">IDENTITY &amp; SECURITY</p>
+            </td></tr>
+            <tr><td class="inset" bgcolor="#ffffff" style="padding:24px 28px;color:#172033;">
+                <p style="margin:0 0 12px;color:#5d708c;font-size:13px;line-height:20px;letter-spacing:.5px;">ACCOUNT VERIFICATION</p>
+                <h1 style="margin:0 0 16px;font-size:26px;line-height:36px;font-weight:700;">{{action}}验证码</h1>
+                <p style="margin:0 0 18px;color:#43536a;font-size:16px;line-height:26px;">请在用户中心{{page}}输入下面的六位验证码。</p>
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                    <tr><td align="center" bgcolor="#f1f5f9" style="padding:20px 12px;border-radius:12px;">
+                        <p style="margin:0;color:#576c88;font-size:14px;line-height:22px;">您的专属验证码</p>
+                        <p dir="ltr" style="margin:8px 0;color:#172033;font:700 32px/40px 'Courier New',monospace;letter-spacing:5px;">{{code}}</p>
+                        <p style="margin:0;color:#576c88;font-size:13px;line-height:20px;">5 分钟内有效，请勿向他人透露。</p>
+                    </td></tr>
+                </table>
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-bottom:1px solid #dce3eb;">
+                    <tr>
+                        <td width="24" valign="top" aria-hidden="true" style="padding:19px 0 0;color:#5d708c;">
+                            <span style="display:inline-block;border:1.5px solid #5d708c;border-radius:4px 4px 7px 7px;font:700 10px/12px Arial,sans-serif;width:12px;text-align:center;">&#10003;</span>
+                        </td>
+                        <td style="padding:16px 0 22px;">
+                            <p style="margin:0;color:#33445d;font-size:14px;line-height:22px;font-weight:700;">安全提示</p>
+                            <p style="margin:2px 0 0;color:#5d708c;font-size:14px;line-height:23px;">若您没有申请{{action}}，可以直接忽略这封邮件。</p>
+                        </td>
+                    </tr>
+                </table>
+                <p style="margin:22px 0 0;color:#43536a;font-size:14px;line-height:23px;">感谢您使用我们的服务。</p>
+                <p style="margin:14px 0 0;font-size:15px;line-height:23px;font-weight:600;">UserCenter Team</p>
+            </td></tr>
+            <tr><td align="center" bgcolor="#f8fafc" style="padding:17px 12px;border-radius:0 0 15px 15px;">
+                <p style="margin:0;color:#5d708c;font-size:12px;line-height:20px;">此邮件由系统自动发送，请勿直接回复。</p>
+                <p style="margin:2px 0 0;color:#697c95;font-size:12px;line-height:20px;">© UserCenter · 19271949.xyz</p>
+            </td></tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+    </td></tr>
+</table>
+</body>
+</html>

@@ -20,6 +20,7 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
@@ -46,6 +47,7 @@ public class UserAccountController {
     }
 
     @PostMapping("/login/account")
+    @Transactional
     public BaseResponse<LoginResultVO> login(
             @Valid @RequestBody UserLoginRequestDTO userLoginRequestDTO,
             HttpServletRequest request,
@@ -95,12 +97,7 @@ public class UserAccountController {
     @PostMapping("/register")
     public BaseResponse<RegisterUserVO> register(
             @Valid @RequestBody UserRegisterRequestDTO userRegisterRequestDTO) {
-        RegisterResultDTO registerResult = userAccountService.register(
-                userRegisterRequestDTO.getUsername(),
-                userRegisterRequestDTO.getNickname(),
-                userRegisterRequestDTO.getPassword(),
-                userRegisterRequestDTO.getConfirm()
-        );
+        RegisterResultDTO registerResult = userAccountService.register(userRegisterRequestDTO);
 
         // 注册成功并不等于已经登录，因此仍返回 guest。
         RegisterUserVO registerUserVO = new RegisterUserVO(

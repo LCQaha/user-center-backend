@@ -1,5 +1,7 @@
 package com.lcq.usercenterbackend.service;
 
+import org.springframework.context.ApplicationEventPublisher;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -60,7 +62,7 @@ class UserAccountManagementUnitTest {
         passwordEncoder = mock(PasswordEncoder.class);
         userBanService = mock(UserBanService.class);
         service = new UserAccountServiceImpl(
-                passwordEncoder, userBanService);
+                passwordEncoder, userBanService, mock(RegistrationEmailVerificationService.class), mock(ApplicationEventPublisher.class));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
     }
 
@@ -176,7 +178,7 @@ class UserAccountManagementUnitTest {
     void changePasswordShouldVerifyOldPasswordAndStoreNewHash() {
         UserAccountDO user = normalUser(42L, "zhangsan", UserRoleEnum.USER);
         user.setPasswordHash("old-hash");
-        when(mapper.selectById(42L)).thenReturn(user);
+        when(mapper.selectOne(any(Wrapper.class), anyBoolean())).thenReturn(user);
         when(passwordEncoder.matches("OldPass1!", "old-hash")).thenReturn(true);
         when(passwordEncoder.encode("NewPass1!")).thenReturn("new-hash");
         when(mapper.updateById(any(UserAccountDO.class))).thenReturn(1);

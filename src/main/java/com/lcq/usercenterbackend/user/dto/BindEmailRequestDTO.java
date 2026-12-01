@@ -1,14 +1,10 @@
 package com.lcq.usercenterbackend.user.dto;
 
-import lombok.Data;
+import javax.validation.constraints.NotBlank;
+import javax.validation.constraints.Size;
 
-import java.io.Serializable;
-
-/** 直接绑定或更换当前账号的邮箱，不包含邮件验证码流程。 */
-@Data
-public class BindEmailRequestDTO implements Serializable {
-
-    private static final long serialVersionUID = 1L;
-
-    private String email;
-}
+public record BindEmailRequestDTO(
+        @NotBlank @Size(max = 254) String email,
+        @NotBlank @Size(max = 72) String password,
+        @NotBlank @Size(max = 32) String issueId,
+        @NotBlank @Size(max = 6) String code) {}

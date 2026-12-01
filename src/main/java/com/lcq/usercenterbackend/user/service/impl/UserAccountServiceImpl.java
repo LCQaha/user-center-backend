@@ -7,6 +7,16 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
+import com.lcq.usercenterbackend.mail.RegistrationEmailAddress;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService.Issue;
+import com.lcq.usercenterbackend.mail.MailErrorCode;
+import com.lcq.usercenterbackend.security.PasswordResetEvent;
+import com.lcq.usercenterbackend.security.EmailChangedEvent;
+import com.lcq.usercenterbackend.user.dto.BindEmailRequestDTO;
+import com.lcq.usercenterbackend.user.dto.ResetPasswordRequestDTO;
+import org.springframework.context.ApplicationEventPublisher;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService;
+import com.lcq.usercenterbackend.user.dto.UserRegisterRequestDTO;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.AccountProfileUpdateRequestDTO;
 import com.lcq.usercenterbackend.user.dto.AdminUserQueryDTO;
@@ -79,6 +89,8 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 
     private final PasswordEncoder passwordEncoder;
     private final UserBanService userBanService;
+    private final RegistrationEmailVerificationService emailVerification;
+    private final ApplicationEventPublisher events;
 
     private static final long DEFAULT_PAGE = 1L;
     private static final long DEFAULT_PAGE_SIZE = 10L;
@@ -94,16 +106,21 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public UserAccountServiceImpl(
-            PasswordEncoder passwordEncoder, UserBanService userBanService) {
+            PasswordEncoder passwordEncoder, UserBanService userBanService,
+            RegistrationEmailVerificationService emailVerification, ApplicationEventPublisher events) {
         this.passwordEncoder = passwordEncoder;
         this.userBanService = userBanService;
+        this.emailVerification = emailVerification;
+        this.events = events;
     }
 
     @Transactional(rollbackFor = Exception.class)
     @Override
-    public RegisterResultDTO register(
-            String userAccount, String nickname, String password, String confirmPassword) {
-        // 账号允许为空；昵称、密码与确认密码仍然必须提供。
+    public RegisterResultDTO register(UserRegisterRequestDTO request) {
+        String userAccount = request.getUsername();
+        String nickname = request.getNickname();
+        String password = request.getPassword();
+        String confirmPassword = request.getConfirm();
         if (!StringUtils.hasText(password)
                 || !StringUtils.hasText(confirmPassword)) {
             throw new BusinessException(
@@ -149,6 +166,12 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
             }
         }
 
+        String email = RegistrationEmailAddress.normalize(request.getEmail());
+        emailVerification.consume(email, request.getIssueId(), request.getCode());
+        if (baseMapper.isEmailClaimedByOther(email, null)) {
+            throw new BusinessException(UserErrorCodeEnum.REGISTRATION_CONFLICT);
+        }
+
         // 默认账号依赖自增 ID。首次插入使用事务内不可见的随机临时账号，
         // 拿到 ID 后立即更新为最终账号；任一步失败都会回滚。
         if (!customAccount) {
@@ -156,6 +179,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         }
         UserAccountDO user = new UserAccountDO();
         user.setUserAccount(account);
+        user.setEmail(email);
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setNickname(trimmedNickname);
         user.setGender(DEFAULT_GENDER);
@@ -168,6 +192,10 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
             if (!saved || user.getId() == null) {
                 log.error("注册失败：用户保存失败，账号：{}", account);
                 throw new BusinessException(UserErrorCodeEnum.USER_SAVE_FAILED);
+            }
+
+            if (!baseMapper.claimEmail(user.getId(), email)) {
+                throw new BusinessException(UserErrorCodeEnum.REGISTRATION_CONFLICT);
             }
 
             // 默认账号依赖自增 ID：拿到 ID 后仅回填最终登录账号；
@@ -183,9 +211,8 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
                 }
             }
         } catch (DuplicateKeyException exception) {
-            // count 后仍可能发生并发注册，数据库唯一索引是最终防线。
-            log.warn("注册失败：账号已存在，账号：{}", account);
-            throw new BusinessException(UserErrorCodeEnum.ACCOUNT_ALREADY_EXISTS);
+            // 并发注册或换绑时，账号和当前邮箱的唯一索引会拒绝冲突写入。
+            throw new BusinessException(UserErrorCodeEnum.REGISTRATION_CONFLICT);
         }
 
         log.info("注册成功，用户 ID：{}，账号：{}", user.getId(), account);
@@ -194,36 +221,41 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 
     @Transactional(rollbackFor = Exception.class)
     @Override
-    public LoginResultDTO login(String userAccount, String password) {
-        // 基础参数校验：登录仅接受账号和密码，任一缺失都不进入数据库查询。
-        if (!StringUtils.hasText(userAccount) || !StringUtils.hasText(password)) {
+    public LoginResultDTO login(String identifier, String password) {
+        if (!StringUtils.hasText(identifier) || !StringUtils.hasText(password)) {
             throw new BusinessException(
                     CommonErrorCodeEnum.PARAM_ERROR,
-                    "账号和密码不能为空"
+                    "请填写账号或邮箱，并输入密码"
             );
         }
 
-        // 非法账号格式和超长密码统一按凭证错误处理，避免泄露额外校验信息。
-        String account = userAccount.trim();
-        int passwordBytes = password.getBytes(StandardCharsets.UTF_8).length;
-        if (!isLoginAccountFormatValid(account)
-                || passwordBytes > MAX_BCRYPT_PASSWORD_BYTES) {
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_BCRYPT_PASSWORD_BYTES) {
             throw new BusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID);
         }
 
-        // 账号应由唯一索引保证唯一；若存在历史重复数据，则拒绝登录并记录异常。
+        String loginName = identifier.trim();
+        String loginEmail = null;
         LambdaQueryWrapper<UserAccountDO> queryWrapper = new LambdaQueryWrapper<>();
-        queryWrapper.eq(UserAccountDO::getUserAccount, account);
+        if (isLoginAccountFormatValid(loginName)) {
+            queryWrapper.eq(UserAccountDO::getUserAccount, loginName);
+        } else if (loginName.length() <= MAX_EMAIL_LENGTH && EMAIL_PATTERN.matcher(loginName).matches()) {
+            loginEmail = loginName.toLowerCase(Locale.ROOT);
+            queryWrapper.eq(UserAccountDO::getEmail, loginEmail);
+        } else {
+            throw new BusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID);
+        }
         UserAccountDO user;
         try {
-            user = getOne(queryWrapper);
+            // 将密码校验与登录会话登记串行化，避免并发重置后旧密码仍能创建会话。
+            user = getOne(queryWrapper.last("FOR UPDATE"));
         } catch (TooManyResultsException exception) {
-            log.error("登录失败：账号存在重复数据，账号：{}", account, exception);
+            log.error("登录失败：匹配到多条用户记录", exception);
             throw new BusinessException(UserErrorCodeEnum.ACCOUNT_UNAVAILABLE);
         }
 
-        // 先校验密码再检查账号状态，防止通过状态提示探测某个账号是否存在。
+        // 邮箱索引的排序规则会忽略重音，命中的记录仍需与输入的邮箱逐字匹配。
         if (user == null
+                || (loginEmail != null && !matchesEmail(user, loginEmail))
                 || !StringUtils.hasText(user.getPasswordHash())
                 || !passwordEncoder.matches(password, user.getPasswordHash())) {
             throw new BusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID);
@@ -239,7 +271,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
             throw new BusinessException(UserErrorCodeEnum.LOGIN_TIME_UPDATE_FAILED);
         }
 
-        log.info("登录成功，用户 ID：{}，账号：{}", user.getId(), account);
+        log.info("登录成功，用户 ID：{}", user.getId());
         return new LoginResultDTO(user.getId(), access);
     }
 
@@ -471,11 +503,8 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
             );
         }
 
-        UserAccountDO user = getActiveUser(userId);
-        if (!StringUtils.hasText(user.getPasswordHash())
-                || !passwordEncoder.matches(request.getOldPassword(), user.getPasswordHash())) {
-            throw new BusinessException(UserErrorCodeEnum.CURRENT_PASSWORD_INVALID);
-        }
+        UserAccountDO user = lockActiveUser(userId);
+        checkCurrentPassword(user, request.getOldPassword());
         validateNewPassword(request.getNewPassword(), request.getConfirm());
 
         UserAccountDO update = new UserAccountDO();
@@ -526,45 +555,118 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         return true;
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public boolean bindEmail(long userId, String email) {
+    public Issue issueBindingCode(long userId, String address, String password, String clientIp) {
+        String email = RegistrationEmailAddress.normalize(address);
         UserAccountDO user = getActiveUser(userId);
-        String normalizedEmail = email == null
-                ? null : email.trim().toLowerCase(Locale.ROOT);
-        if (!StringUtils.hasText(normalizedEmail)
-                || normalizedEmail.length() > MAX_EMAIL_LENGTH
-                || !EMAIL_PATTERN.matcher(normalizedEmail).matches()) {
-            throw new BusinessException(UserErrorCodeEnum.EMAIL_FORMAT_INVALID);
-        }
-        if (!normalizedEmail.equals(user.getEmail())
-                && contactExists(UserAccountDO::getEmail, normalizedEmail, userId)) {
-            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
-        }
-
-        UserAccountDO update = new UserAccountDO();
-        update.setId(userId);
-        update.setEmail(normalizedEmail);
-        try {
-            if (!updateById(update)) {
-                throw new BusinessException(UserErrorCodeEnum.CONTACT_UPDATE_FAILED);
-            }
-        } catch (DuplicateKeyException exception) {
-            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
-        }
-        return true;
+        checkBinding(user, email, password);
+        return emailVerification.issueBinding(email, clientIp, userId, emailCredentialState(user));
     }
 
     @Transactional(rollbackFor = Exception.class)
     @Override
-    public boolean unbindEmail(long userId) {
-        getActiveUser(userId);
-        LambdaUpdateWrapper<UserAccountDO> update = new LambdaUpdateWrapper<>();
-        update.eq(UserAccountDO::getId, userId).set(UserAccountDO::getEmail, null);
-        if (!update(update)) {
-            throw new BusinessException(UserErrorCodeEnum.CONTACT_UPDATE_FAILED);
+    public void bindEmail(long userId, BindEmailRequestDTO request) {
+        String email = RegistrationEmailAddress.normalize(request.email());
+        UserAccountDO user = lockActiveUser(userId);
+        checkBinding(user, email, request.password());
+        emailVerification.consumeBinding(email, request.issueId(), request.code(), userId, emailCredentialState(user));
+
+        String previousEmail = user.getEmail();
+        boolean replacing = StringUtils.hasText(previousEmail);
+        if (replacing && !baseMapper.claimEmail(userId, previousEmail)) {
+            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
         }
-        return true;
+        if (!baseMapper.claimEmail(userId, email)) {
+            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
+        }
+        try {
+            if (!lambdaUpdate().eq(UserAccountDO::getId, userId)
+                    .set(UserAccountDO::getEmail, email)
+                    .set(UserAccountDO::getEmailBindingVersion, Math.incrementExact(user.getEmailBindingVersion()))
+                    .update()) {
+                throw new BusinessException(UserErrorCodeEnum.CONTACT_UPDATE_FAILED);
+            }
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
+        }
+        if (replacing) {
+            events.publishEvent(new EmailChangedEvent(previousEmail));
+        }
+    }
+
+    private void checkBinding(UserAccountDO user, String email, String password) {
+        checkCurrentPassword(user, password);
+        if (StringUtils.hasText(user.getEmail()) && RegistrationEmailAddress.mailboxKey(user.getEmail())
+                .equals(RegistrationEmailAddress.mailboxKey(email))) {
+            throw new BusinessException(UserErrorCodeEnum.EMAIL_BINDING_UNCHANGED);
+        }
+        if (contactExists(UserAccountDO::getEmail, email, user.getId())) {
+            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public Issue issuePasswordResetCode(String address, String clientIp) {
+        String email = RegistrationEmailAddress.normalize(address);
+        UserAccountDO user = lockRecoveryAccount(email);
+        if (user == null) {
+            return emailVerification.issueReset(email, clientIp, null, null);
+        }
+        return emailVerification.issueReset(email, clientIp, user.getId(), emailCredentialState(user));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public void resetPassword(ResetPasswordRequestDTO request) {
+        String email = RegistrationEmailAddress.normalize(request.email());
+        validateNewPassword(request.newPassword(), request.confirm());
+        UserAccountDO user = lockRecoveryAccount(email);
+        if (user == null) {
+            throw new BusinessException(MailErrorCode.INVALID_CODE);
+        }
+        emailVerification.consumeReset(email, request.issueId(), request.code(), user.getId(), emailCredentialState(user));
+        if (!lambdaUpdate().eq(UserAccountDO::getId, user.getId())
+                .set(UserAccountDO::getPasswordHash, passwordEncoder.encode(request.newPassword())).update()) {
+            throw new BusinessException(UserErrorCodeEnum.PASSWORD_CHANGE_FAILED);
+        }
+        events.publishEvent(new PasswordResetEvent(user.getId(), email));
+    }
+
+    private UserAccountDO lockRecoveryAccount(String email) {
+        LambdaQueryWrapper<UserAccountDO> query = new LambdaQueryWrapper<UserAccountDO>()
+                .eq(UserAccountDO::getEmail, email)
+                .eq(UserAccountDO::getStatus, NORMAL_STATUS)
+                .last("FOR UPDATE");
+        UserAccountDO user = getOne(query);
+        // utf8mb4_0900_ai_ci 可能返回忽略重音后相同的地址，不能将找回邮件寄给它。
+        return matchesEmail(user, email) ? user : null;
+    }
+
+    private boolean matchesEmail(UserAccountDO user, String normalizedEmail) {
+        return user != null && user.getEmail() != null
+                && normalizedEmail.equals(user.getEmail().trim().toLowerCase(Locale.ROOT));
+    }
+
+    private String emailCredentialState(UserAccountDO user) {
+        // 版本号随绑定事务递增，换回原地址也不会重新激活此前签发的验证码。
+        return user.getPasswordHash() + "|" + user.getEmailBindingVersion() + "|" + Objects.toString(user.getEmail(), "");
+    }
+
+    private UserAccountDO lockActiveUser(long id) {
+        UserAccountDO user = getOne(new LambdaQueryWrapper<UserAccountDO>().eq(UserAccountDO::getId, id).last("FOR UPDATE"));
+        if (user == null) {
+            throw new BusinessException(UserErrorCodeEnum.NOT_LOGGED_IN);
+        }
+        validateAccountStatus(user);
+        return user;
+    }
+
+    private void checkCurrentPassword(UserAccountDO user, String password) {
+        if (!StringUtils.hasText(password) || password.getBytes(StandardCharsets.UTF_8).length > MAX_BCRYPT_PASSWORD_BYTES
+                || !StringUtils.hasText(user.getPasswordHash()) || !passwordEncoder.matches(password, user.getPasswordHash())) {
+            throw new BusinessException(UserErrorCodeEnum.CURRENT_PASSWORD_INVALID);
+        }
     }
 
     @Override
@@ -705,6 +807,9 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     }
 
     private void validateNewPassword(String password, String confirmation) {
+        if (!StringUtils.hasText(password) || !StringUtils.hasText(confirmation)) {
+            throw new BusinessException(CommonErrorCodeEnum.PARAM_ERROR, "请填写新密码和确认密码");
+        }
         if (password.length() < MIN_PASSWORD_LENGTH) {
             throw new BusinessException(UserErrorCodeEnum.PASSWORD_TOO_SHORT);
         }

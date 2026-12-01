@@ -1,5 +1,11 @@
 package com.lcq.usercenterbackend.service;
 
+import com.lcq.usercenterbackend.user.dto.UserRegisterRequestDTO;
+import com.lcq.usercenterbackend.user.dto.BindEmailRequestDTO;
+import com.lcq.usercenterbackend.user.dto.ResetPasswordRequestDTO;
+import com.lcq.usercenterbackend.mail.MailErrorCode;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService;
 import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.common.error.ErrorCode;
@@ -16,6 +22,9 @@ import com.lcq.usercenterbackend.user.service.UserAccountService;
 import com.lcq.usercenterbackend.user.vo.AccountProfileVO;
 import com.lcq.usercenterbackend.user.vo.AdminUserVO;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.function.Executable;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -23,8 +32,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.UUID;
 
+import static com.lcq.usercenterbackend.service.RegistrationRequests.registration;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -33,6 +44,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
 
 /**
  * @author lcq
@@ -42,6 +57,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest
 @Transactional
 public class UserAccountServiceTest {
+
+    @MockBean
+    private RegistrationEmailVerificationService emailVerification;
 
     @Resource
     private UserAccountService userAccountService;
@@ -79,6 +97,9 @@ public class UserAccountServiceTest {
         assertNotNull(dbUser, "应该能根据 ID 查询到用户");
         assertEquals(account, dbUser.getUserAccount());
         assertEquals("lcq", dbUser.getNickname());
+        assertEquals(userAccountDO.getEmail(), dbUser.getEmail());
+        assertEquals(dbUser.getId(), userAccountService.login(account, "123456").getUserId());
+
         assertEquals(0, dbUser.getStatus());
         assertEquals(0, dbUser.getRole());
 
@@ -95,8 +116,8 @@ public class UserAccountServiceTest {
         String password = "Passw0rd!";
 
         // 账号与昵称首尾的空格都应该在注册时被去掉。
-        RegisterResultDTO registerResult = userAccountService.register(
-                "  " + account + "  ", "  张三  ", password, password);
+        RegisterResultDTO registerResult = userAccountService.register(registration(
+                "  " + account + "  ", "  张三  ", password, password));
         long userId = registerResult.getUserId();
 
         assertTrue(userId > 0, "注册成功后应该返回用户 ID");
@@ -134,7 +155,7 @@ public class UserAccountServiceTest {
         String nickname = "自动账号用户";
 
         RegisterResultDTO registerResult =
-                userAccountService.register("   ", nickname, password, password);
+                userAccountService.register(registration("   ", nickname, password, password));
         long userId = registerResult.getUserId();
         String expectedAccount = String.valueOf(Math.addExact(userId, 100_000L));
 
@@ -152,15 +173,160 @@ public class UserAccountServiceTest {
     }
 
     @Test
+    public void currentlyBoundEmailShouldBlockBothRegistrationAndBindingByAnotherAccount() {
+        String email = UUID.randomUUID() + "@example.test";
+        UserAccountDO legacy = new UserAccountDO();
+        legacy.setUserAccount(newTestAccount());
+        legacy.setPasswordHash("legacy-hash");
+        legacy.setEmail(email);
+        assertTrue(userAccountService.save(legacy));
+
+        UserRegisterRequestDTO request = registration(newTestAccount(), "乙", "Passw0rd!", "Passw0rd!");
+        long otherId = userAccountService.register(request).getUserId();
+        assertBusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND,
+                () -> userAccountService.bindEmail(otherId, new BindEmailRequestDTO(email, request.getPassword(), "issue", "123456")));
+        assertEquals(request.getEmail(), userAccountService.getById(otherId).getEmail());
+
+        UserRegisterRequestDTO duplicate = registration(newTestAccount(), "丙", "Passw0rd!", "Passw0rd!");
+        duplicate.setEmail(email.toUpperCase(Locale.ROOT));
+        assertBusinessException(UserErrorCodeEnum.REGISTRATION_CONFLICT,
+                () -> userAccountService.register(duplicate));
+        assertEquals(0L, userAccountService.lambdaQuery()
+                .eq(UserAccountDO::getUserAccount, duplicate.getUsername()).count());
+        assertEquals(email, userAccountService.getById(legacy.getId()).getEmail());
+    }
+
+    @Test
+    public void replacingEmailKeepsBothMailboxesReservedForTheirOwner() {
+        String password = "Passw0rd!";
+        String mailbox = "user" + UUID.randomUUID().toString().replace("-", "");
+        String original = mailbox + "+registered@gmail.com";
+        String alias = mailbox + "+new@googlemail.com";
+        String replacement = UUID.randomUUID() + "@example.test";
+        UserRegisterRequestDTO first = registration(newTestAccount(), "甲", password, password);
+        first.setEmail(original);
+        long firstId = userAccountService.register(first).getUserId();
+
+        assertBusinessException(UserErrorCodeEnum.EMAIL_BINDING_UNCHANGED, () ->
+                userAccountService.bindEmail(firstId, new BindEmailRequestDTO(alias, password, "issue", "123456")));
+        assertBusinessException(UserErrorCodeEnum.CURRENT_PASSWORD_INVALID, () ->
+                userAccountService.bindEmail(firstId, new BindEmailRequestDTO(replacement, "wrong", "issue", "123456")));
+        assertEquals(firstId, userAccountService.login(original, password).getUserId());
+
+        String nextTarget = UUID.randomUUID() + "@example.test";
+        userAccountService.issueBindingCode(firstId, nextTarget, password, "127.0.0.1");
+        ArgumentCaptor<String> originalState = ArgumentCaptor.forClass(String.class);
+        verify(emailVerification).issueBinding(eq(nextTarget), anyString(), eq(firstId), originalState.capture());
+        userAccountService.bindEmail(firstId, new BindEmailRequestDTO(replacement, password, "issue", "123456"));
+        assertEquals(firstId, userAccountService.login(replacement, password).getUserId());
+        assertBusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID, () -> userAccountService.login(original, password));
+        userAccountService.issuePasswordResetCode(original, "127.0.0.1");
+        verify(emailVerification).issueReset(original, "127.0.0.1", null, null);
+
+        UserRegisterRequestDTO second = registration(newTestAccount(), "乙", password, password);
+        long secondId = userAccountService.register(second).getUserId();
+        assertBusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND, () ->
+                userAccountService.bindEmail(secondId, new BindEmailRequestDTO(alias, password, "issue", "123456")));
+        for (String used : Arrays.asList(original, alias, replacement)) {
+            UserRegisterRequestDTO duplicate = registration(newTestAccount(), "丙", password, password);
+            duplicate.setEmail(used);
+            assertBusinessException(UserErrorCodeEnum.REGISTRATION_CONFLICT, () -> userAccountService.register(duplicate));
+        }
+
+        userAccountService.bindEmail(firstId, new BindEmailRequestDTO(original, password, "issue", "123456"));
+        assertEquals(firstId, userAccountService.login(original, password).getUserId());
+        assertEquals(2L, userAccountService.getById(firstId).getEmailBindingVersion());
+        userAccountService.issueBindingCode(firstId, nextTarget, password, "127.0.0.2");
+        ArgumentCaptor<String> reboundState = ArgumentCaptor.forClass(String.class);
+        verify(emailVerification).issueBinding(eq(nextTarget), eq("127.0.0.2"), eq(firstId), reboundState.capture());
+        assertNotEquals(originalState.getValue(), reboundState.getValue());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    public void accountWithoutEmailCanVerifyItsFirstMailbox(String previousEmail) {
+        UserAccountDO legacy = new UserAccountDO();
+        String password = "CurrentPass1!";
+        legacy.setUserAccount(newTestAccount());
+        legacy.setPasswordHash(new BCryptPasswordEncoder().encode(password));
+        legacy.setEmail(previousEmail);
+        assertTrue(userAccountService.save(legacy));
+
+        String email = UUID.randomUUID() + "@example.test";
+        userAccountService.issueBindingCode(legacy.getId(), email, password, "127.0.0.1");
+        userAccountService.bindEmail(legacy.getId(), new BindEmailRequestDTO(email, password, "issue", "123456"));
+        assertEquals(legacy.getId(), userAccountService.login(email, password).getUserId());
+        assertEquals(1L, userAccountService.getById(legacy.getId()).getEmailBindingVersion());
+    }
+
+    @Test
+    public void bindingRequiresPasswordAndCodeAndOnlyCurrentBoundEmailCanRecover() {
+        String email = UUID.randomUUID() + "@example.test";
+        String password = "CurrentPass1!";
+        UserRegisterRequestDTO account = registration(newTestAccount(), "测试用户", password, password);
+        long id = userAccountService.register(account).getUserId();
+
+        userAccountService.issuePasswordResetCode(email, "127.0.0.1");
+        verify(emailVerification).issueReset(email, "127.0.0.1", null, null);
+        ResetPasswordRequestDTO reset = new ResetPasswordRequestDTO(email, "reset", "654321", "NewPass123", "NewPass123");
+        assertBusinessException(MailErrorCode.INVALID_CODE, () -> userAccountService.resetPassword(reset));
+        assertBusinessException(UserErrorCodeEnum.CURRENT_PASSWORD_INVALID,
+                () -> userAccountService.issueBindingCode(id, email, "wrong", "127.0.0.1"));
+
+        userAccountService.issueBindingCode(id, email, password, "127.0.0.1");
+        verify(emailVerification).issueBinding(eq(email), eq("127.0.0.1"), eq(id), anyString());
+        BindEmailRequestDTO invalid = new BindEmailRequestDTO(email, password, "bind", "000000");
+        doThrow(new BusinessException(MailErrorCode.INVALID_CODE)).when(emailVerification)
+                .consumeBinding(eq(email), eq("bind"), eq("000000"), eq(id), anyString());
+        assertBusinessException(MailErrorCode.INVALID_CODE, () -> userAccountService.bindEmail(id, invalid));
+        assertEquals(id, userAccountService.login(account.getEmail(), password).getUserId());
+
+        userAccountService.bindEmail(id, new BindEmailRequestDTO(email, password, "bind", "123456"));
+        assertBusinessException(UserErrorCodeEnum.EMAIL_BINDING_UNCHANGED,
+                () -> userAccountService.issueBindingCode(id, email, password, "127.0.0.1"));
+        userAccountService.issuePasswordResetCode(email, "127.0.0.1");
+        verify(emailVerification).issueReset(eq(email), eq("127.0.0.1"), eq(id), anyString());
+        userAccountService.resetPassword(reset);
+        verify(emailVerification).consumeReset(eq(email), eq("reset"), eq("654321"), eq(id), anyString());
+        assertEquals(id, userAccountService.login(email, reset.newPassword()).getUserId());
+        assertBusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID, () -> userAccountService.login(email, password));
+    }
+
+    @Test
+    public void resetMustNotDeliverForAConfusableAddressOrAnUnavailableAccount() {
+        String suffix = UUID.randomUUID() + "@example.test";
+        String email = "café" + suffix;
+        String lookalike = "cafe" + suffix;
+        String ip = "192.0.2.10";
+        UserRegisterRequestDTO account = registration(newTestAccount(), "测试用户", "CurrentPass1!", "CurrentPass1!");
+        account.setEmail(email);
+        long id = userAccountService.register(account).getUserId();
+
+        userAccountService.issuePasswordResetCode(lookalike, ip);
+        verify(emailVerification).issueReset(lookalike, ip, null, null);
+        assertBusinessException(MailErrorCode.INVALID_CODE, () -> userAccountService.resetPassword(
+                new ResetPasswordRequestDTO(lookalike, "reset", "654321", "NewPass123", "NewPass123")));
+
+        assertTrue(userAccountService.lambdaUpdate().eq(UserAccountDO::getId, id)
+                .set(UserAccountDO::getStatus, 1).update());
+        userAccountService.issuePasswordResetCode(email, ip);
+        assertTrue(userAccountService.lambdaUpdate().eq(UserAccountDO::getId, id)
+                .set(UserAccountDO::getStatus, 0).update());
+        assertTrue(userAccountService.removeById(id));
+        userAccountService.issuePasswordResetCode(email, ip);
+        verify(emailVerification, org.mockito.Mockito.times(2)).issueReset(email, ip, null, null);
+    }
+
+    @Test
     public void registerShouldRejectDuplicateAccount() {
         String account = newTestAccount();
         String password = "Passw0rd!";
 
         RegisterResultDTO firstRegistration =
-                userAccountService.register(account, "测试昵称", password, password);
+                userAccountService.register(registration(account, "测试昵称", password, password));
         BusinessException duplicateException = assertThrows(
                 BusinessException.class,
-                () -> userAccountService.register(account, "测试昵称", password, password)
+                () -> userAccountService.register(registration(account, "测试昵称", password, password))
         );
 
         assertTrue(firstRegistration.getUserId() > 0, "第一次注册应该成功");
@@ -186,31 +352,31 @@ public class UserAccountServiceTest {
         assertAll(
                 () -> assertBusinessException(
                         CommonErrorCodeEnum.PARAM_ERROR,
-                        () -> userAccountService.register(null, "测试昵称", null, "Passw0rd!")
+                        () -> userAccountService.register(registration(null, "测试昵称", null, "Passw0rd!"))
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.NICKNAME_EMPTY,
-                        () -> userAccountService.register(null, "   ", "Passw0rd!", "Passw0rd!")
+                        () -> userAccountService.register(registration(null, "   ", "Passw0rd!", "Passw0rd!"))
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.NICKNAME_TOO_LONG,
-                        () -> userAccountService.register(null, tooLongNickname, "Passw0rd!", "Passw0rd!")
+                        () -> userAccountService.register(registration(null, tooLongNickname, "Passw0rd!", "Passw0rd!"))
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.ACCOUNT_FORMAT_INVALID,
-                        () -> userAccountService.register("001", "测试昵称", "Passw0rd!", "Passw0rd!")
+                        () -> userAccountService.register(registration("001", "测试昵称", "Passw0rd!", "Passw0rd!"))
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.PASSWORD_TOO_SHORT,
-                        () -> userAccountService.register(newTestAccount(), "测试昵称", "1234567", "1234567")
+                        () -> userAccountService.register(registration(newTestAccount(), "测试昵称", "1234567", "1234567"))
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.PASSWORD_TOO_LONG,
-                        () -> userAccountService.register(newTestAccount(), "测试昵称", tooLongPassword, tooLongPassword)
+                        () -> userAccountService.register(registration(newTestAccount(), "测试昵称", tooLongPassword, tooLongPassword))
                 ),
                 () -> assertBusinessException(
                         UserErrorCodeEnum.PASSWORD_MISMATCH,
-                        () -> userAccountService.register(newTestAccount(), "测试昵称", "Passw0rd!", "different")
+                        () -> userAccountService.register(registration(newTestAccount(), "测试昵称", "Passw0rd!", "different"))
                 )
         );
     }
@@ -219,7 +385,7 @@ public class UserAccountServiceTest {
     public void deleteUserShouldRequirePasswordAndConfirmationWord() {
         String account = newTestAccount();
         String password = "Passw0rd!";
-        long userId = userAccountService.register(account, "待注销用户", password, password).getUserId();
+        long userId = userAccountService.register(registration(account, "待注销用户", password, password)).getUserId();
 
         // 确认词必须精确等于 DELETE
         BusinessException badConfirmation = assertThrows(
@@ -265,7 +431,8 @@ public class UserAccountServiceTest {
     public void deleteUserShouldSoftDeleteAfterDoubleConfirmationPasses() {
         String account = newTestAccount();
         String password = "Passw0rd!";
-        long userId = userAccountService.register(account, "待注销用户", password, password).getUserId();
+        UserRegisterRequestDTO request = registration(account, "待注销用户", password, password);
+        long userId = userAccountService.register(request).getUserId();
 
         assertTrue(userAccountService.deleteUser(userId, password, "DELETE"));
 
@@ -285,6 +452,8 @@ public class UserAccountServiceTest {
                 UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID,
                 loginAfterDelete.getErrorCode()
         );
+        assertBusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID,
+                () -> userAccountService.login(request.getEmail(), password));
     }
 
     @Test
@@ -293,10 +462,10 @@ public class UserAccountServiceTest {
         String newPassword = "NewPassw0rd!";
         String operatorAccount = newTestAccount();
         String targetAccount = newTestAccount();
-        long operatorId = userAccountService.register(
-                operatorAccount, "超级管理员", originalPassword, originalPassword).getUserId();
-        long targetId = userAccountService.register(
-                targetAccount, "待管理用户", originalPassword, originalPassword).getUserId();
+        long operatorId = userAccountService.register(registration(
+                operatorAccount, "超级管理员", originalPassword, originalPassword)).getUserId();
+        long targetId = userAccountService.register(registration(
+                targetAccount, "待管理用户", originalPassword, originalPassword)).getUserId();
 
         UserAccountDO operatorRole = new UserAccountDO();
         operatorRole.setId(operatorId);
@@ -316,7 +485,7 @@ public class UserAccountServiceTest {
         String email = "Managed." + UUID.randomUUID().toString().substring(0, 8)
                 + "@Example.test";
         assertTrue(userAccountService.bindPhone(targetId, phone));
-        assertTrue(userAccountService.bindEmail(targetId, email));
+        userAccountService.bindEmail(targetId, new BindEmailRequestDTO(email, originalPassword, "issue", "123456"));
 
         AccountProfileVO profile = userAccountService.getAccountProfile(targetId);
         assertAll(
@@ -339,10 +508,9 @@ public class UserAccountServiceTest {
                 userAccountService.login(updatedTargetAccount, newPassword).getUserId());
 
         assertTrue(userAccountService.unbindPhone(targetId));
-        assertTrue(userAccountService.unbindEmail(targetId));
         AccountProfileVO unboundProfile = userAccountService.getAccountProfile(targetId);
         assertNull(unboundProfile.getPhone());
-        assertNull(unboundProfile.getEmail());
+        assertEquals(email.toLowerCase(Locale.ROOT), unboundProfile.getEmail());
 
         AdminUserQueryDTO adminQuery = new AdminUserQueryDTO();
         adminQuery.setUserid(updatedTargetAccount);

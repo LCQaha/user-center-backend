@@ -2,10 +2,13 @@ package com.lcq.usercenterbackend.common.exception;
 
 import com.lcq.usercenterbackend.common.BaseResponse;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
+import com.lcq.usercenterbackend.mail.MailErrorCode;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService.SendLimitException;
 import com.lcq.usercenterbackend.user.error.UserErrorCodeEnum;
 import com.lcq.usercenterbackend.user.exception.AccountBannedException;
 import com.lcq.usercenterbackend.user.vo.BanNoticeVO;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -22,6 +25,13 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(SendLimitException.class)
+    public ResponseEntity<BaseResponse<Void>> rateLimited(SendLimitException error) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Integer.toString(error.getRetryAfterSeconds()))
+                .body(BaseResponse.error(error.getErrorCode()));
+    }
 
     @ExceptionHandler(AccountBannedException.class)
     public ResponseEntity<BaseResponse<BanNoticeVO>> handleAccountBannedException(
@@ -47,6 +57,12 @@ public class GlobalExceptionHandler {
     }
 
     private HttpStatus resolveBusinessHttpStatus(BusinessException exception) {
+        if (exception.getErrorCode() == MailErrorCode.UNAVAILABLE) {
+            return HttpStatus.SERVICE_UNAVAILABLE;
+        }
+        if (exception.getErrorCode() == MailErrorCode.INVALID_CODE) {
+            return HttpStatus.BAD_REQUEST;
+        }
         if (exception.getErrorCode() == UserErrorCodeEnum.NOT_LOGGED_IN
                 || exception.getErrorCode() == UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID) {
             return HttpStatus.UNAUTHORIZED;

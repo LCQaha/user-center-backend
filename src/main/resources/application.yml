@@ -14,10 +14,26 @@ mybatis-plus:
 
 
 usercenter:
+  mail:
+    hmac-key: ${MAIL_HMAC_KEY:}
+    from: ${MAIL_FROM:}
+    global-limit: ${MAIL_GLOBAL_LIMIT:200}
   session:
     max-active: ${SESSION_MAX_ACTIVE:2}
 
 spring:
+  mail:
+    # 配置 SPRING_MAIL_HOST 后启用 SMTP；旧账号登录不依赖发信配置。
+    port: 587
+    password: ${BREVO_SMTP_KEY:}
+    properties:
+      "[mail.smtp.auth]": true
+      "[mail.smtp.starttls.enable]": true
+      "[mail.smtp.starttls.required]": true
+      "[mail.smtp.ssl.checkserveridentity]": true
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
   session:
     store-type: redis
     redis:

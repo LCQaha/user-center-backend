@@ -15,6 +15,8 @@ import org.springframework.session.Session;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.servlet.http.HttpServletRequest;
@@ -152,8 +154,18 @@ public class UserSessionService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void expireAll(long userId) {
         UserErrorCodeEnum reason = accountError(accounts.lockSessionOwnerStatus(userId));
+        revokeAll(userId, reason == null ? UserErrorCodeEnum.NOT_LOGGED_IN : reason);
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+    public void onPasswordReset(PasswordResetEvent event) {
+        // 重置事务仍持有用户行锁。Redis 撤销失败会回滚改密，旧密码登录也不能在此间登记会话。
+        revokeAll(event.userId(), UserErrorCodeEnum.NOT_LOGGED_IN);
+    }
+
+    private void revokeAll(long userId, UserErrorCodeEnum reason) {
         for (Session session : sessions.findByPrincipalName(Long.toString(userId)).values()) {
-            revoke(session, reason == null ? UserErrorCodeEnum.NOT_LOGGED_IN : reason);
+            revoke(session, reason);
         }
     }
 

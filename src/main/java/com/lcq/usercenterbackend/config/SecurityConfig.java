@@ -22,6 +22,9 @@ public class SecurityConfig {
     private static final String[] PUBLIC_API = {
             "/login/account",
             "/register",
+            "/register/email-code",
+            "/password/forgot/email-code",
+            "/password/forgot/reset",
             "/auth/csrf"
     };
 

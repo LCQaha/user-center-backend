@@ -1,10 +1,14 @@
 package com.lcq.usercenterbackend.security;
 
+import com.lcq.usercenterbackend.mail.RegistrationEmailController;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService;
 import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
 import com.lcq.usercenterbackend.config.SecurityConfig;
 import com.lcq.usercenterbackend.user.controller.UserAccountController;
 import com.lcq.usercenterbackend.user.controller.AccountSettingsController;
+import com.lcq.usercenterbackend.user.controller.PasswordRecoveryController;
+import com.lcq.usercenterbackend.user.dto.BindEmailRequestDTO;
 import com.lcq.usercenterbackend.user.controller.AdminUserController;
 import com.lcq.usercenterbackend.user.dto.CurrentUserDTO;
 import com.lcq.usercenterbackend.user.dto.LoginResultDTO;
@@ -53,8 +57,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = {
         UserAccountController.class,
+        RegistrationEmailController.class,
         CsrfTokenController.class,
         AccountSettingsController.class,
+        PasswordRecoveryController.class,
         AdminUserController.class
 })
 @Import({
@@ -73,6 +79,9 @@ class SecurityAuthorizationTest {
     private UserAccountService userAccountService;
 
     @MockBean
+    private RegistrationEmailVerificationService emailVerification;
+
+    @MockBean
     private UserBanService userBanService;
 
     @MockBean
@@ -87,6 +96,33 @@ class SecurityAuthorizationTest {
 
     @MockBean
     private UserBanRecordMapper userBanRecordMapper;
+
+    @Test
+    void registrationEmailCodeShouldRequireCsrfAndAllowAnonymousRequestsWithToken() throws Exception {
+        String body = "{\"email\":\"test@example.test\"}";
+        mockMvc.perform(post("/register/email-code").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("A0206"));
+
+        verify(emailVerification, never()).issue(any(), any());
+        when(emailVerification.issue("test@example.test", "127.0.0.1"))
+                .thenReturn(new RegistrationEmailVerificationService.Issue("example-issue", 60, 1800000000000L));
+        mockMvc.perform(post("/register/email-code").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("00000"))
+                .andExpect(jsonPath("$.data.issueId").value("example-issue"))
+                .andExpect(jsonPath("$.data.retryAfterSeconds").value(60))
+                .andExpect(jsonPath("$.data.expiresAt").value(1800000000000L));
+    }
+
+    @Test
+    void registerShouldRejectLegacyRequestWithoutEmailProof() throws Exception {
+        String body = "{\"nickname\":\"张三\",\"password\":\"Passw0rd!\",\"confirm\":\"Passw0rd!\"}";
+        mockMvc.perform(post("/register").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("A0001"));
+        verify(userAccountService, never()).register(any());
+    }
 
     @Test
     void loginShouldRequireCsrfTokenEvenThoughItDoesNotRequireAuthentication() throws Exception {
@@ -261,18 +297,31 @@ class SecurityAuthorizationTest {
     }
 
     @Test
-    void emailBindingShouldOnlyRequireEmailAndCsrfToken() throws Exception {
-        when(userAccountService.bindEmail(1L, "User@Example.com")).thenReturn(true);
+    void emailBindingRequiresCurrentCredentialsAndProof() throws Exception {
+        mockMvc.perform(delete("/account/email").with(loginAs(1L, "user")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"Password1!\"}"))
+                .andExpect(jsonPath("$.code").value("A0002"));
+        mockMvc.perform(post("/account/email").with(loginAs(1L, "user")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"User@Example.com\"}"))
+                .andExpect(jsonPath("$.code").value("A0001"));
+        verify(userAccountService, never()).bindEmail(anyLong(), any());
 
-        mockMvc.perform(post("/account/email")
-                        .with(loginAs(1L, "user"))
-                        .with(csrf())
+        mockMvc.perform(post("/account/email").with(loginAs(1L, "user")).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"User@Example.com\"}"))
+                        .content("{\"email\":\"User@Example.com\",\"password\":\"Password1!\",\"issueId\":\"issue\",\"code\":\"123456\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("00000"));
+        verify(userAccountService).bindEmail(1L, new BindEmailRequestDTO("User@Example.com", "Password1!", "issue", "123456"));
+    }
 
-        verify(userAccountService).bindEmail(1L, "User@Example.com");
+    @Test
+    void forgotPasswordIsAnonymousButRequiresCsrf() throws Exception {
+        String json = "{\"email\":\"user@example.com\"}";
+        mockMvc.perform(post("/password/forgot/email-code").contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/password/forgot/email-code").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("00000"));
+        verify(userAccountService).issuePasswordResetCode("user@example.com", "127.0.0.1");
     }
 
     @Test

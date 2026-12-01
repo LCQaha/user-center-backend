@@ -1,5 +1,7 @@
 package com.lcq.usercenterbackend.service;
 
+import org.springframework.boot.test.mock.mockito.MockBean;
+import com.lcq.usercenterbackend.mail.RegistrationEmailVerificationService;
 import com.lcq.usercenterbackend.common.PageResult;
 import com.lcq.usercenterbackend.common.error.CommonErrorCodeEnum;
 import com.lcq.usercenterbackend.common.exception.BusinessException;
@@ -15,6 +17,7 @@ import javax.annotation.Resource;
 import java.util.List;
 import java.util.UUID;
 
+import static com.lcq.usercenterbackend.service.RegistrationRequests.registration;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -29,6 +32,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest
 @Transactional
 public class UserSearchServiceTest {
+
+    @MockBean
+    private RegistrationEmailVerificationService emailVerification;
 
     @Resource
     private UserAccountService userAccountService;
@@ -271,7 +277,7 @@ public class UserSearchServiceTest {
 
     private UserAccountDO registerUserWithNickname(String nickname) {
         String account = "u" + randomToken();
-        long userId = userAccountService.register(account, account, "Passw0rd!", "Passw0rd!")
+        long userId = userAccountService.register(registration(account, account, "Passw0rd!", "Passw0rd!"))
                 .getUserId();
 
         UserAccountDO update = new UserAccountDO();

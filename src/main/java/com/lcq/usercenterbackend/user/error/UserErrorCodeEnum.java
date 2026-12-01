@@ -18,6 +18,7 @@ public enum UserErrorCodeEnum implements ErrorCode {
     PASSWORD_TOO_LONG("A0122", "密码不能超过 72 个 UTF-8 字节"),
     PASSWORD_MISMATCH("A0123", "两次输入的密码不一致"),
     NICKNAME_TOO_LONG("A0124", "昵称不能超过 30 个字符"),
+    REGISTRATION_CONFLICT("A0125", "账号或邮箱已被使用"),
 
     NOT_LOGGED_IN("A0201", "请先登录"),
     ACCOUNT_OR_PASSWORD_INVALID("A0210", "账号或密码错误"),
@@ -38,7 +39,8 @@ public enum UserErrorCodeEnum implements ErrorCode {
     PHONE_FORMAT_INVALID("A0420", "手机号格式不正确"),
     PHONE_ALREADY_BOUND("A0421", "该手机号已被其他账号绑定"),
     EMAIL_FORMAT_INVALID("A0430", "邮箱格式不正确"),
-    EMAIL_ALREADY_BOUND("A0431", "该邮箱已被其他账号绑定"),
+    EMAIL_ALREADY_BOUND("A0431", "该邮箱已由其他账号使用"),
+    EMAIL_BINDING_UNCHANGED("A0433", "当前账号已绑定该邮箱"),
     ADMIN_ROLE_INVALID("A0501", "只能授予或撤销管理员角色"),
     ADMIN_TARGET_NOT_FOUND("A0502", "目标用户不存在"),
     ADMIN_SUPER_ROLE_IMMUTABLE("A0503", "不能修改超级管理员的角色"),

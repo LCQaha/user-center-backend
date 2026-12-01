@@ -27,4 +27,13 @@ public class UserRegisterRequestDTO implements Serializable {
     @NotBlank(message = "确认密码不能为空")
     private String confirm;
 
+    @NotBlank(message = "请填写注册邮箱")
+    private String email;
+
+    @NotBlank(message = "请先获取邮箱验证码")
+    private String issueId;
+
+    @NotBlank(message = "请填写邮箱验证码")
+    private String code;
+
 }
