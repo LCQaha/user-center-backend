@@ -168,9 +168,6 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
 
         String email = RegistrationEmailAddress.normalize(request.getEmail());
         emailVerification.consume(email, request.getIssueId(), request.getCode());
-        if (baseMapper.isEmailClaimedByOther(email, null)) {
-            throw new BusinessException(UserErrorCodeEnum.REGISTRATION_CONFLICT);
-        }
 
         // 默认账号依赖自增 ID。首次插入使用事务内不可见的随机临时账号，
         // 拿到 ID 后立即更新为最终账号；任一步失败都会回滚。
@@ -192,10 +189,6 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
             if (!saved || user.getId() == null) {
                 log.error("注册失败：用户保存失败，账号：{}", account);
                 throw new BusinessException(UserErrorCodeEnum.USER_SAVE_FAILED);
-            }
-
-            if (!baseMapper.claimEmail(user.getId(), email)) {
-                throw new BusinessException(UserErrorCodeEnum.REGISTRATION_CONFLICT);
             }
 
             // 默认账号依赖自增 ID：拿到 ID 后仅回填最终登录账号；
@@ -555,10 +548,11 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         return true;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public Issue issueBindingCode(long userId, String address, String password, String clientIp) {
         String email = RegistrationEmailAddress.normalize(address);
-        UserAccountDO user = getActiveUser(userId);
+        UserAccountDO user = lockActiveUser(userId);
         checkBinding(user, email, password);
         return emailVerification.issueBinding(email, clientIp, userId, emailCredentialState(user));
     }
@@ -572,24 +566,17 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
         emailVerification.consumeBinding(email, request.issueId(), request.code(), userId, emailCredentialState(user));
 
         String previousEmail = user.getEmail();
-        boolean replacing = StringUtils.hasText(previousEmail);
-        if (replacing && !baseMapper.claimEmail(userId, previousEmail)) {
-            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
-        }
-        if (!baseMapper.claimEmail(userId, email)) {
-            throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
-        }
         try {
             if (!lambdaUpdate().eq(UserAccountDO::getId, userId)
                     .set(UserAccountDO::getEmail, email)
-                    .set(UserAccountDO::getEmailBindingVersion, Math.incrementExact(user.getEmailBindingVersion()))
                     .update()) {
                 throw new BusinessException(UserErrorCodeEnum.CONTACT_UPDATE_FAILED);
             }
         } catch (DuplicateKeyException e) {
             throw new BusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND);
         }
-        if (replacing) {
+        emailVerification.invalidateAccountCodes(userId);
+        if (StringUtils.hasText(previousEmail)) {
             events.publishEvent(new EmailChangedEvent(previousEmail));
         }
     }
@@ -649,8 +636,7 @@ public class UserAccountServiceImpl extends ServiceImpl<UserAccountMapper, UserA
     }
 
     private String emailCredentialState(UserAccountDO user) {
-        // 版本号随绑定事务递增，换回原地址也不会重新激活此前签发的验证码。
-        return user.getPasswordHash() + "|" + user.getEmailBindingVersion() + "|" + Objects.toString(user.getEmail(), "");
+        return user.getPasswordHash() + "|" + Objects.toString(user.getEmail(), "");
     }
 
     private UserAccountDO lockActiveUser(long id) {

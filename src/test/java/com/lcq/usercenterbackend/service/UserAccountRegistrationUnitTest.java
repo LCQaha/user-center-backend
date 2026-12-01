@@ -24,8 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.doThrow;
@@ -45,7 +43,6 @@ class UserAccountRegistrationUnitTest {
                 passwordEncoder, mock(UserBanService.class), verification, mock(ApplicationEventPublisher.class));
         ReflectionTestUtils.setField(service, "baseMapper", userAccountMapper);
 
-        when(userAccountMapper.claimEmail(eq(42L), anyString())).thenReturn(true);
         when(passwordEncoder.encode("Passw0rd!")).thenReturn("password-hash");
         when(userAccountMapper.insert(any(UserAccountDO.class))).thenAnswer(invocation -> {
             UserAccountDO insertedUser = invocation.getArgument(0);
@@ -66,7 +63,6 @@ class UserAccountRegistrationUnitTest {
         InOrder calls = inOrder(verification, userAccountMapper);
         calls.verify(verification).consume("tester@example.test", request.getIssueId(), request.getCode());
         calls.verify(userAccountMapper).insert(insertedCaptor.capture());
-        calls.verify(userAccountMapper).claimEmail(42L, "tester@example.test");
         UserAccountDO insertedUser = insertedCaptor.getValue();
         assertEquals("tester@example.test", insertedUser.getEmail());
         assertTrue(insertedUser.getUserAccount().startsWith("tmp_"));
@@ -90,7 +86,6 @@ class UserAccountRegistrationUnitTest {
                 passwordEncoder, mock(UserBanService.class), verification, mock(ApplicationEventPublisher.class));
         ReflectionTestUtils.setField(service, "baseMapper", userAccountMapper);
 
-        when(userAccountMapper.claimEmail(eq(42L), anyString())).thenReturn(true);
         when(passwordEncoder.encode("Passw0rd!")).thenReturn("password-hash");
         when(userAccountMapper.selectCount(any())).thenReturn(0L);
         when(userAccountMapper.insert(any(UserAccountDO.class))).thenAnswer(invocation -> {

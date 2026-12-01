@@ -66,19 +66,18 @@ class RegistrationEmailRedisIntegrationTest {
 
     @Test
     void everyReceiptIncludesTheRedisChallengeExpiryEvenForAnIneligibleReset() throws Exception {
-        assertChallengeExpiry("register", "expiry-register@example.invalid",
+        assertChallengeExpiry("register:" + emailId("expiry-register@example.invalid"),
                 verification.issue("expiry-register@example.invalid", "192.0.2.14"));
-        assertChallengeExpiry("bind", "expiry-bind@example.invalid",
+        assertChallengeExpiry("bind:user:10",
                 verification.issueBinding("expiry-bind@example.invalid", "192.0.2.14", 10L, "state"));
-        assertChallengeExpiry("reset", "expiry-reset@example.invalid",
+        assertChallengeExpiry("reset:user:10",
                 verification.issueReset("expiry-reset@example.invalid", "192.0.2.14", 10L, "state"));
-        assertChallengeExpiry("reset", "expiry-unknown@example.invalid",
+        assertChallengeExpiry("reset:" + emailId("expiry-unknown@example.invalid"),
                 verification.issueReset("expiry-unknown@example.invalid", "192.0.2.14", null, null));
     }
 
-    private void assertChallengeExpiry(String purpose, String email, RegistrationEmailVerificationService.Issue issue)
-            throws Exception {
-        String key = NAMESPACE + ":otp:" + purpose + ":" + emailId(email);
+    private void assertChallengeExpiry(String suffix, RegistrationEmailVerificationService.Issue issue) {
+        String key = NAMESPACE + ":otp:" + suffix;
         Long expiresAt = redis.execute(new DefaultRedisScript<>("return redis.call('PEXPIRETIME', KEYS[1])", Long.class),
                 List.of(key));
         assertEquals(Long.valueOf(issue.expiresAt()), expiresAt);
@@ -270,6 +269,27 @@ class RegistrationEmailRedisIntegrationTest {
         assertInvalid(() -> verification.consumeReset(email, id, code.getValue(), 21, "after"));
         verification.consumeReset(email, id, code.getValue(), 21, "before");
         assertInvalid(() -> verification.consumeReset(email, id, code.getValue(), 21, "before"));
+    }
+
+    @Test
+    void emailChangeInvalidatesBindingAndResetCodesEvenIfTheSameEmailIsLaterRebound() {
+        long userId = 34L;
+        String current = "original@example.invalid";
+        String target = "target@example.invalid";
+        String state = "unchanged-password|" + current;
+        String bindIssue = verification.issueBinding(target, "192.0.2.17", userId, state).issueId();
+        String resetIssue = verification.issueReset(current, "192.0.2.17", userId, state).issueId();
+        ArgumentCaptor<Runnable> queued = ArgumentCaptor.forClass(Runnable.class);
+        verify(deliveries).submit(queued.capture());
+        queued.getValue().run();
+        ArgumentCaptor<String> bindCode = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> resetCode = ArgumentCaptor.forClass(String.class);
+        verify(sender).sendCode(eq(EmailCodePurpose.BIND), eq(target), bindCode.capture());
+        verify(sender).sendCode(eq(EmailCodePurpose.RESET), eq(current), resetCode.capture());
+
+        verification.invalidateAccountCodes(userId);
+        assertInvalid(() -> verification.consumeBinding(target, bindIssue, bindCode.getValue(), userId, state));
+        assertInvalid(() -> verification.consumeReset(current, resetIssue, resetCode.getValue(), userId, state));
     }
 
     @Test

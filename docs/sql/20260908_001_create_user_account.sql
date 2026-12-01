@@ -9,7 +9,6 @@ create table if not exists usercenter.user_account
     gender        tinyint unsigned                           null comment '性别：0未知，1男，2女',
     phone         varchar(20)                                null comment '手机号',
     email         varchar(254)                               null comment '邮箱',
-    email_binding_version bigint default 0                   not null comment '邮箱绑定版本',
     status        tinyint unsigned default 0                 not null comment '状态：0正常，1禁用，2注销',
     user_role     tinyint unsigned default 0                 not null comment '角色：0普通用户，1管理员，15超级管理员',
     last_login_at datetime                                   null comment '最后登录时间',

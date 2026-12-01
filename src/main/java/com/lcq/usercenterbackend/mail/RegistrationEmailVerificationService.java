@@ -101,7 +101,7 @@ public class RegistrationEmailVerificationService {
         String mailboxId = digest("email", RegistrationEmailAddress.mailboxKey(email));
         String issueId = UUID.randomUUID().toString().replace("-", "");
         String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
-        String challenge = challengeKey(purpose, emailId);
+        String challenge = challengeKey(purpose, emailId, userId);
         List<String> keys = List.of(challenge, namespace + ":cooldown:email:" + mailboxId,
                 namespace + ":quota:email:" + mailboxId, namespace + ":quota:ip:" + digest("ip", clientIp),
                 namespace + ":quota:global");
@@ -162,15 +162,26 @@ public class RegistrationEmailVerificationService {
             throw new BusinessException(MailErrorCode.INVALID_CODE);
         }
         String emailId = digest("email", email);
-        long result = execute(CONSUME, List.of(challengeKey(purpose, emailId)),
+        long result = execute(CONSUME, List.of(challengeKey(purpose, emailId, userId)),
                 issueId, codeDigest(purpose, emailId, issueId, code, userId, state));
         if (result != 1) {
             throw new BusinessException(MailErrorCode.INVALID_CODE);
         }
     }
 
-    private String challengeKey(EmailCodePurpose purpose, String emailId) {
-        return namespace + ":otp:" + purpose.key + ":" + emailId;
+    private String challengeKey(EmailCodePurpose purpose, String emailId, Long userId) {
+        String owner = userId == null ? emailId : "user:" + userId;
+        return namespace + ":otp:" + purpose.key + ":" + owner;
+    }
+
+    /** 在账号行锁释放前撤销旧绑定期间的挑战，即使随后换回原邮箱也不能再用。 */
+    public void invalidateAccountCodes(long userId) {
+        try {
+            redis.delete(List.of(challengeKey(EmailCodePurpose.BIND, null, userId),
+                    challengeKey(EmailCodePurpose.RESET, null, userId)));
+        } catch (DataAccessException ex) {
+            throw new BusinessException(MailErrorCode.UNAVAILABLE);
+        }
     }
 
     private String codeDigest(EmailCodePurpose purpose, String emailId, String issueId, String code,

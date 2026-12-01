@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.annotation.*;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
-import java.util.Objects;
 import lombok.Data;
 
 /**
@@ -61,10 +60,6 @@ public class UserAccountDO implements Serializable {
      */
     @TableField(value = "email")
     private String email;
-
-    /** 每次绑定或更换邮箱时递增，使上一轮邮箱凭证失效。 */
-    @TableField(value = "email_binding_version")
-    private Long emailBindingVersion;
 
     /**
      * 状态：0正常，1禁用，2注销
@@ -126,7 +121,6 @@ public class UserAccountDO implements Serializable {
             && (this.getGender() == null ? other.getGender() == null : this.getGender().equals(other.getGender()))
             && (this.getPhone() == null ? other.getPhone() == null : this.getPhone().equals(other.getPhone()))
             && (this.getEmail() == null ? other.getEmail() == null : this.getEmail().equals(other.getEmail()))
-            && Objects.equals(this.getEmailBindingVersion(), other.getEmailBindingVersion())
             && (this.getStatus() == null ? other.getStatus() == null : this.getStatus().equals(other.getStatus()))
             && (this.getRole() == null ? other.getRole() == null : this.getRole().equals(other.getRole()))
             && (this.getLastLoginAt() == null ? other.getLastLoginAt() == null : this.getLastLoginAt().equals(other.getLastLoginAt()))
@@ -147,7 +141,6 @@ public class UserAccountDO implements Serializable {
         result = prime * result + ((getGender() == null) ? 0 : getGender().hashCode());
         result = prime * result + ((getPhone() == null) ? 0 : getPhone().hashCode());
         result = prime * result + ((getEmail() == null) ? 0 : getEmail().hashCode());
-        result = prime * result + Objects.hashCode(getEmailBindingVersion());
         result = prime * result + ((getStatus() == null) ? 0 : getStatus().hashCode());
         result = prime * result + ((getRole() == null) ? 0 : getRole().hashCode());
         result = prime * result + ((getLastLoginAt() == null) ? 0 : getLastLoginAt().hashCode());
@@ -171,7 +164,6 @@ public class UserAccountDO implements Serializable {
         sb.append(", gender=").append(gender);
         sb.append(", phone=").append(phone);
         sb.append(", email=").append(email);
-        sb.append(", emailBindingVersion=").append(emailBindingVersion);
         sb.append(", status=").append(status);
         sb.append(", role=").append(role);
         sb.append(", lastLoginAt=").append(lastLoginAt);

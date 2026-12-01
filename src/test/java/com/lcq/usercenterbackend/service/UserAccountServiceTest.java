@@ -24,7 +24,6 @@ import com.lcq.usercenterbackend.user.vo.AdminUserVO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.function.Executable;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -197,49 +196,36 @@ public class UserAccountServiceTest {
     }
 
     @Test
-    public void replacingEmailKeepsBothMailboxesReservedForTheirOwner() {
-        String password = "Passw0rd!";
-        String mailbox = "user" + UUID.randomUUID().toString().replace("-", "");
-        String original = mailbox + "+registered@gmail.com";
-        String alias = mailbox + "+new@googlemail.com";
-        String replacement = UUID.randomUUID() + "@example.test";
+    public void replacingEmailLetsAnotherAccountRegisterTheReleasedAddress() {
+        String password = "FirstPass1!";
+        String otherPassword = "SecondPass1!";
         UserRegisterRequestDTO first = registration(newTestAccount(), "甲", password, password);
-        first.setEmail(original);
+        String original = first.getEmail();
         long firstId = userAccountService.register(first).getUserId();
+        String replacement = UUID.randomUUID() + "@example.test";
 
-        assertBusinessException(UserErrorCodeEnum.EMAIL_BINDING_UNCHANGED, () ->
-                userAccountService.bindEmail(firstId, new BindEmailRequestDTO(alias, password, "issue", "123456")));
         assertBusinessException(UserErrorCodeEnum.CURRENT_PASSWORD_INVALID, () ->
                 userAccountService.bindEmail(firstId, new BindEmailRequestDTO(replacement, "wrong", "issue", "123456")));
         assertEquals(firstId, userAccountService.login(original, password).getUserId());
 
-        String nextTarget = UUID.randomUUID() + "@example.test";
-        userAccountService.issueBindingCode(firstId, nextTarget, password, "127.0.0.1");
-        ArgumentCaptor<String> originalState = ArgumentCaptor.forClass(String.class);
-        verify(emailVerification).issueBinding(eq(nextTarget), anyString(), eq(firstId), originalState.capture());
         userAccountService.bindEmail(firstId, new BindEmailRequestDTO(replacement, password, "issue", "123456"));
+        verify(emailVerification).invalidateAccountCodes(firstId);
         assertEquals(firstId, userAccountService.login(replacement, password).getUserId());
         assertBusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID, () -> userAccountService.login(original, password));
         userAccountService.issuePasswordResetCode(original, "127.0.0.1");
         verify(emailVerification).issueReset(original, "127.0.0.1", null, null);
 
-        UserRegisterRequestDTO second = registration(newTestAccount(), "乙", password, password);
+        UserRegisterRequestDTO second = registration(newTestAccount(), "乙", otherPassword, otherPassword);
+        second.setEmail(original);
         long secondId = userAccountService.register(second).getUserId();
+        assertNotEquals(firstId, secondId);
+        verify(emailVerification).consume(original, second.getIssueId(), second.getCode());
+        assertEquals(secondId, userAccountService.login(original, otherPassword).getUserId());
+        assertBusinessException(UserErrorCodeEnum.ACCOUNT_OR_PASSWORD_INVALID, () -> userAccountService.login(original, password));
+        userAccountService.issuePasswordResetCode(original, "127.0.0.1");
+        verify(emailVerification).issueReset(eq(original), eq("127.0.0.1"), eq(secondId), anyString());
         assertBusinessException(UserErrorCodeEnum.EMAIL_ALREADY_BOUND, () ->
-                userAccountService.bindEmail(secondId, new BindEmailRequestDTO(alias, password, "issue", "123456")));
-        for (String used : Arrays.asList(original, alias, replacement)) {
-            UserRegisterRequestDTO duplicate = registration(newTestAccount(), "丙", password, password);
-            duplicate.setEmail(used);
-            assertBusinessException(UserErrorCodeEnum.REGISTRATION_CONFLICT, () -> userAccountService.register(duplicate));
-        }
-
-        userAccountService.bindEmail(firstId, new BindEmailRequestDTO(original, password, "issue", "123456"));
-        assertEquals(firstId, userAccountService.login(original, password).getUserId());
-        assertEquals(2L, userAccountService.getById(firstId).getEmailBindingVersion());
-        userAccountService.issueBindingCode(firstId, nextTarget, password, "127.0.0.2");
-        ArgumentCaptor<String> reboundState = ArgumentCaptor.forClass(String.class);
-        verify(emailVerification).issueBinding(eq(nextTarget), eq("127.0.0.2"), eq(firstId), reboundState.capture());
-        assertNotEquals(originalState.getValue(), reboundState.getValue());
+                userAccountService.bindEmail(firstId, new BindEmailRequestDTO(original, password, "issue", "123456")));
     }
 
     @ParameterizedTest
@@ -256,7 +242,7 @@ public class UserAccountServiceTest {
         userAccountService.issueBindingCode(legacy.getId(), email, password, "127.0.0.1");
         userAccountService.bindEmail(legacy.getId(), new BindEmailRequestDTO(email, password, "issue", "123456"));
         assertEquals(legacy.getId(), userAccountService.login(email, password).getUserId());
-        assertEquals(1L, userAccountService.getById(legacy.getId()).getEmailBindingVersion());
+        assertEquals(email, userAccountService.getById(legacy.getId()).getEmail());
     }
 
     @Test

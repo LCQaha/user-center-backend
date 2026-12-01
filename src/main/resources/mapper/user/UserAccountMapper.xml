@@ -13,7 +13,6 @@
             <result property="gender" column="gender" jdbcType="TINYINT"/>
             <result property="phone" column="phone" jdbcType="VARCHAR"/>
             <result property="email" column="email" jdbcType="VARCHAR"/>
-            <result property="emailBindingVersion" column="email_binding_version" jdbcType="BIGINT"/>
             <result property="status" column="status" jdbcType="TINYINT"/>
             <result property="role" column="user_role" jdbcType="TINYINT"/>
             <result property="lastLoginAt" column="last_login_at" jdbcType="TIMESTAMP"/>
@@ -24,7 +23,7 @@
 
     <sql id="Base_Column_List">
         id,user_account,password_hash,nickname,avatar_url,gender,
-        phone,email,email_binding_version,status,user_role,last_login_at,created_at,
+        phone,email,status,user_role,last_login_at,created_at,
         updated_at,deleted_at
     </sql>
 </mapper>
